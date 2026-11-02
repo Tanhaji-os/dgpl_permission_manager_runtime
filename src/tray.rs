@@ -45,10 +45,14 @@ impl PrivacyTray {
                 {
                     let mut s_lock = active_summary.lock().unwrap();
                     if active {
-                        let names: Vec<String> = streams
-                            .iter()
-                            .map(|s| format!("{} ({})", s.app_name, s.sensor))
-                            .collect();
+                        let mut unique_entries = std::collections::HashSet::new();
+                        let mut names = Vec::new();
+                        for s in &streams {
+                            let entry = format!("{} ({})", s.app_name, s.sensor);
+                            if unique_entries.insert(entry.clone()) {
+                                names.push(entry);
+                            }
+                        }
                         *s_lock = format!("In use by: {}", names.join(", "));
                     } else {
                         *s_lock = "Zero sensors active (Protected)".to_string();
