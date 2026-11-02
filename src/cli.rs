@@ -25,25 +25,20 @@ impl CliHandler {
             "grant" => Self::cmd_grant(&args[2..]),
             "revoke" => Self::cmd_revoke(&args[2..]),
             "audit" => Self::cmd_audit(),
+            "manage" | "gui" => {
+                let engine = PermissionEngine::new();
+                crate::manager_ui::ManagerDialog::show(engine);
+            }
             "prompt" | "test-prompt" => Self::cmd_test_prompt(&args[2..]),
             "daemon" | "service" => {
-                let engine = PermissionEngine::new();
-                let tray = PrivacyTray::new(engine);
-                tray.start_monitor_thread();
-                if let Ok(_handle) = tray.spawn() {
-                    println!("🛡️ DGPL Privacy Tray attached to system tray with live Green Privacy Dot.");
-                } else {
-                    eprintln!("⚠️ Notice: StatusNotifierItem tray host not found, proceeding with headless daemon.");
-                }
-                let daemon = PermissionDaemon::new();
-                daemon.run();
+                Self::run_daemon();
             }
             "tray" => {
                 let engine = PermissionEngine::new();
                 let tray = PrivacyTray::new(engine);
-                tray.start_monitor_thread();
                 println!("🛡️ DGPL Privacy Tray active with live Green Privacy Dot.");
-                let _handle = tray.spawn().expect("Failed to spawn StatusNotifierItem tray");
+                let handle = tray.spawn().expect("Failed to spawn StatusNotifierItem tray");
+                PrivacyTray::start_monitor_thread(handle);
                 loop {
                     std::thread::park();
                 }
@@ -63,6 +58,7 @@ impl CliHandler {
         println!("  status                                Show live sensor states, session overrides, privacy dot, & active streams");
         println!("  sensor <name> <on|off|toggle> [--session|--this-time] Toggle hardware sensor killswitches (camera/mic/location)");
         println!("  list | apps                           List all apps, permissions, and last-used access history");
+        println!("  manage | gui                          Open visual Slint liquid-glass App Permission Manager");
         println!("  history | timeline [limit]            Show Android Privacy Dashboard chronological sensor usage timeline");
         println!("  grant <app_id> <sensor> <mode>        Grant permission (mode: always, while-using, one-time)");
         println!("  revoke <app_id> <sensor>              Revoke an app's sensor permission");
@@ -72,9 +68,40 @@ impl CliHandler {
         println!("  test-prompt <app_id> <sensor>         Test launch Android-style Slint liquid-glass prompt");
     }
 
+    fn run_daemon() {
+        // Single-instance guard using flock on /tmp/dgpl-perm.lock
+        let lock_path = "/tmp/dgpl-perm.lock";
+        let lock_file = std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .open(lock_path)
+            .expect("Failed to open daemon lock file");
+
+        let fd = std::os::unix::io::AsRawFd::as_raw_fd(&lock_file);
+        let flock_res = unsafe { libc::flock(fd, libc::LOCK_EX | libc::LOCK_NB) };
+        if flock_res != 0 {
+            eprintln!("⚠️ DGPL Permission Daemon is already running (PID lock acquired by active instance). Exiting cleanly.");
+            return;
+        }
+
+        let engine = PermissionEngine::new();
+        let tray = PrivacyTray::new(engine.clone());
+        match tray.spawn() {
+            Ok(handle) => {
+                println!("🛡️ DGPL Privacy Tray attached to system tray with live Green Privacy Dot.");
+                PrivacyTray::start_monitor_thread(handle);
+            }
+            Err(e) => {
+                eprintln!("⚠️ Notice: StatusNotifierItem tray host not found ({:?}), proceeding with headless daemon.", e);
+            }
+        }
+        let daemon = PermissionDaemon::with_engine(engine);
+        daemon.run();
+    }
+
     fn cmd_status() {
         let engine = PermissionEngine::new();
-        let ledger = engine.ledger.lock().unwrap();
         let now = chrono::Local::now().timestamp();
 
         println!("════════════════════════════════════════════════════════════════");
@@ -88,9 +115,19 @@ impl CliHandler {
             SensorType::ScreenCast,
         ];
 
+        let (sensor_statuses, history) = {
+            let ledger = engine.ledger.lock().unwrap();
+            let mut list = Vec::new();
+            for s in &sensors {
+                let (status, is_override) = ledger.get_sensor_status_details(*s);
+                list.push((*s, status, is_override));
+            }
+            let history = ledger.list_usage_history(5);
+            (list, history)
+        };
+
         println!("⚡ LEVEL 1: HARDWARE SENSOR KILLSWITCHES:");
-        for s in &sensors {
-            let (status, is_override) = ledger.get_sensor_status_details(*s);
+        for (s, status, is_override) in sensor_statuses {
             let icon = s.icon();
             let override_badge = if is_override {
                 " \x1b[33m[TEMPORARY: OVERRIDDEN THIS TIME]\x1b[0m"
@@ -117,7 +154,6 @@ impl CliHandler {
         }
 
         println!("\n🕒 RECENT PRIVACY ACCESS HISTORY:");
-        let history = ledger.list_usage_history(5);
         if history.is_empty() {
             println!("  (No recent sensor stream sessions recorded)");
         } else {

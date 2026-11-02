@@ -16,9 +16,14 @@ pub struct PermissionDaemon {
 }
 
 impl PermissionDaemon {
+    #[allow(dead_code)]
     pub fn new() -> Self {
+        Self::with_engine(PermissionEngine::new())
+    }
+
+    pub fn with_engine(engine: PermissionEngine) -> Self {
         Self {
-            engine: PermissionEngine::new(),
+            engine,
             running: Arc::new(AtomicBool::new(true)),
         }
     }

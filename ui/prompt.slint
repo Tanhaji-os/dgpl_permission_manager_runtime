@@ -1,4 +1,14 @@
-import { Button } from "std-widgets.slint";
+import { Button, ScrollView } from "std-widgets.slint";
+
+export struct AppPermissionItem {
+    app-id: string,
+    display-name: string,
+    binary-name: string,
+    mic-status: string,
+    cam-status: string,
+    mic-is-allowed: bool,
+    cam-is-allowed: bool,
+}
 
 export component PermissionPromptWindow inherits Window {
     title: "DGPL Privacy & Permission Guard";
@@ -99,15 +109,15 @@ export component PermissionPromptWindow inherits Window {
                 Rectangle {
                     height: 20px;
                     border-radius: 4px;
-                    background: #171c26;
+                    background: #121927;
 
                     HorizontalLayout {
-                        padding-left: 8px;
-                        padding-right: 8px;
+                        padding-left: 6px;
+                        padding-right: 6px;
                         alignment: center;
                         Text {
                             text: "🕒 " + root.last-used-text;
-                            font-size: 11px;
+                            font-size: 10px;
                             color: #a0aec0;
                             vertical-alignment: center;
                         }
@@ -116,15 +126,15 @@ export component PermissionPromptWindow inherits Window {
             }
         }
 
-        // Action Buttons Section
+        // Action Buttons (Normal Permission Request Mode)
         if !root.is-sensor-disabled-mode : VerticalLayout {
             spacing: 10px;
 
-            // Option 1: While using the app (Emerald Green)
+            // Option 1: While using the app
             Rectangle {
-                height: 46px;
-                border-radius: 23px;
-                background: btn1-touch.pressed ? #00b35c : (btn1-touch.has-hover ? #00e676 : #133829);
+                height: 48px;
+                border-radius: 24px;
+                background: btn1-touch.has-hover ? #00b35c : #17382b;
                 border-width: 1px;
                 border-color: #00e676;
 
@@ -136,19 +146,19 @@ export component PermissionPromptWindow inherits Window {
                     text: "While using the app";
                     font-size: 14px;
                     font-weight: 600;
-                    color: btn1-touch.has-hover ? #000000 : #00e676;
+                    color: #ffffff;
                     horizontal-alignment: center;
                     vertical-alignment: center;
                 }
             }
 
-            // Option 2: Only this time (Amber Gold)
+            // Option 2: Only this time
             Rectangle {
-                height: 46px;
-                border-radius: 23px;
-                background: btn2-touch.pressed ? #cc8800 : (btn2-touch.has-hover ? #ffab00 : #382c14);
+                height: 48px;
+                border-radius: 24px;
+                background: btn2-touch.has-hover ? #d97706 : #382914;
                 border-width: 1px;
-                border-color: #ffab00;
+                border-color: #f59e0b;
 
                 btn2-touch := TouchArea {
                     clicked => { root.choice-only-this-time(); }
@@ -158,17 +168,17 @@ export component PermissionPromptWindow inherits Window {
                     text: "Only this time";
                     font-size: 14px;
                     font-weight: 600;
-                    color: btn2-touch.has-hover ? #000000 : #ffab00;
+                    color: #ffffff;
                     horizontal-alignment: center;
                     vertical-alignment: center;
                 }
             }
 
-            // Option 3: Don't allow (Crimson Red / Dim outline)
+            // Option 3: Don't allow
             Rectangle {
-                height: 46px;
-                border-radius: 23px;
-                background: btn3-touch.pressed ? #401818 : (btn3-touch.has-hover ? #2e1818 : #1b202e);
+                height: 48px;
+                border-radius: 24px;
+                background: btn3-touch.has-hover ? #2d3748 : #1b202e;
                 border-width: 1px;
                 border-color: #4a5568;
 
@@ -179,23 +189,23 @@ export component PermissionPromptWindow inherits Window {
                 Text {
                     text: "Don't allow";
                     font-size: 14px;
-                    font-weight: 500;
-                    color: #e2e8f0;
+                    font-weight: 600;
+                    color: #cbd5e0;
                     horizontal-alignment: center;
                     vertical-alignment: center;
                 }
             }
         }
 
-        // Sensor Disabled Mode (Level 1 Enable Prompt)
+        // Action Buttons (Hardware Sensor Killswitched Mode)
         if root.is-sensor-disabled-mode : VerticalLayout {
             spacing: 10px;
 
-            // Turn On (Always)
+            // Turn on sensor & Allow Always
             Rectangle {
                 height: 46px;
                 border-radius: 23px;
-                background: s-btn1-touch.has-hover ? #00e676 : #133829;
+                background: s-btn1-touch.has-hover ? #00b35c : #17382b;
                 border-width: 1px;
                 border-color: #00e676;
 
@@ -204,38 +214,38 @@ export component PermissionPromptWindow inherits Window {
                 }
 
                 Text {
-                    text: "Turn On " + root.sensor-name;
+                    text: "Turn on " + root.sensor-name + " & Allow Always";
                     font-size: 14px;
                     font-weight: 600;
-                    color: s-btn1-touch.has-hover ? #000000 : #00e676;
+                    color: #ffffff;
                     horizontal-alignment: center;
                     vertical-alignment: center;
                 }
             }
 
-            // Turn On (Only this session)
+            // Turn on for this session only
             Rectangle {
                 height: 46px;
                 border-radius: 23px;
-                background: s-btn2-touch.has-hover ? #ffab00 : #382c14;
+                background: s-btn2-touch.has-hover ? #d97706 : #382914;
                 border-width: 1px;
-                border-color: #ffab00;
+                border-color: #f59e0b;
 
                 s-btn2-touch := TouchArea {
                     clicked => { root.choice-turn-on-once(); }
                 }
 
                 Text {
-                    text: "Turn On for this session only";
-                    font-size: 14px;
+                    text: "Turn on for this session only (Temporary)";
+                    font-size: 13px;
                     font-weight: 600;
-                    color: s-btn2-touch.has-hover ? #000000 : #ffab00;
+                    color: #ffffff;
                     horizontal-alignment: center;
                     vertical-alignment: center;
                 }
             }
 
-            // Keep Off
+            // Keep sensor turned off
             Rectangle {
                 height: 46px;
                 border-radius: 23px;
@@ -270,3 +280,289 @@ export component PermissionPromptWindow inherits Window {
     }
 }
 
+export component PermissionManagerWindow inherits Window {
+    title: "DGPL Permission Manager — App Permissions Dashboard";
+    width: 600px;
+    height: 640px;
+    background: #10141d;
+    always-on-top: false;
+
+    in property <[AppPermissionItem]> apps-model: [];
+    in property <bool> cam-enabled: true;
+    in property <bool> mic-enabled: true;
+    in property <bool> loc-enabled: true;
+    in property <bool> screen-enabled: true;
+
+    callback toggle-hardware-sensor(string);
+    callback toggle-app-mic(string);
+    callback toggle-app-cam(string);
+    callback refresh-requested();
+
+    VerticalLayout {
+        padding: 20px;
+        spacing: 16px;
+
+        // Title Header
+        HorizontalLayout {
+            alignment: space-between;
+            VerticalLayout {
+                spacing: 4px;
+                Text {
+                    text: "🛡️ DGPL Permission Manager";
+                    font-size: 20px;
+                    font-weight: 700;
+                    color: #ffffff;
+                }
+                Text {
+                    text: "Android-style hardware killswitches & desktop application runtime permissions";
+                    font-size: 12px;
+                    color: #a0aec0;
+                }
+            }
+
+            Rectangle {
+                width: 90px;
+                height: 32px;
+                border-radius: 16px;
+                background: ref-touch.has-hover ? #1f293d : #171d2b;
+                border-width: 1px;
+                border-color: #2d3748;
+
+                ref-touch := TouchArea {
+                    clicked => { root.refresh-requested(); }
+                }
+
+                Text {
+                    text: "🔄 Refresh";
+                    font-size: 12px;
+                    color: #63b3ed;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+            }
+        }
+
+        // Hardware Sensor Killswitches Cards
+        Rectangle {
+            background: #131926;
+            border-radius: 12px;
+            border-width: 1px;
+            border-color: #202b40;
+            height: 80px;
+
+            VerticalLayout {
+                padding: 10px;
+                spacing: 8px;
+
+                Text {
+                    text: "⚡ LEVEL 1: HARDWARE SENSOR KILLSWITCHES";
+                    font-size: 11px;
+                    font-weight: 700;
+                    color: #ffab00;
+                }
+
+                HorizontalLayout {
+                    spacing: 8px;
+
+                    // Camera Switch
+                    Rectangle {
+                        border-radius: 8px;
+                        background: root.cam-enabled ? #122b1f : #2b1717;
+                        border-width: 1px;
+                        border-color: root.cam-enabled ? #00e676 : #ff5252;
+                        TouchArea { clicked => { root.toggle-hardware-sensor("camera"); } }
+                        HorizontalLayout {
+                            padding-left: 8px; padding-right: 8px;
+                            alignment: center;
+                            Text {
+                                text: root.cam-enabled ? "📷 Cam: ON" : "📷 Cam: OFF";
+                                font-size: 11px;
+                                font-weight: 600;
+                                color: root.cam-enabled ? #00e676 : #ff5252;
+                                vertical-alignment: center;
+                            }
+                        }
+                    }
+
+                    // Mic Switch
+                    Rectangle {
+                        border-radius: 8px;
+                        background: root.mic-enabled ? #122b1f : #2b1717;
+                        border-width: 1px;
+                        border-color: root.mic-enabled ? #00e676 : #ff5252;
+                        TouchArea { clicked => { root.toggle-hardware-sensor("mic"); } }
+                        HorizontalLayout {
+                            padding-left: 8px; padding-right: 8px;
+                            alignment: center;
+                            Text {
+                                text: root.mic-enabled ? "🎙️ Mic: ON" : "🎙️ Mic: OFF";
+                                font-size: 11px;
+                                font-weight: 600;
+                                color: root.mic-enabled ? #00e676 : #ff5252;
+                                vertical-alignment: center;
+                            }
+                        }
+                    }
+
+                    // Location Switch
+                    Rectangle {
+                        border-radius: 8px;
+                        background: root.loc-enabled ? #122b1f : #2b1717;
+                        border-width: 1px;
+                        border-color: root.loc-enabled ? #00e676 : #ff5252;
+                        TouchArea { clicked => { root.toggle-hardware-sensor("location"); } }
+                        HorizontalLayout {
+                            padding-left: 8px; padding-right: 8px;
+                            alignment: center;
+                            Text {
+                                text: root.loc-enabled ? "📍 Loc: ON" : "📍 Loc: OFF";
+                                font-size: 11px;
+                                font-weight: 600;
+                                color: root.loc-enabled ? #00e676 : #ff5252;
+                                vertical-alignment: center;
+                            }
+                        }
+                    }
+
+                    // ScreenCast Switch
+                    Rectangle {
+                        border-radius: 8px;
+                        background: root.screen-enabled ? #122b1f : #2b1717;
+                        border-width: 1px;
+                        border-color: root.screen-enabled ? #00e676 : #ff5252;
+                        TouchArea { clicked => { root.toggle-hardware-sensor("screen"); } }
+                        HorizontalLayout {
+                            padding-left: 8px; padding-right: 8px;
+                            alignment: center;
+                            Text {
+                                text: root.screen-enabled ? "🖥️ Screen: ON" : "🖥️ Screen: OFF";
+                                font-size: 11px;
+                                font-weight: 600;
+                                color: root.screen-enabled ? #00e676 : #ff5252;
+                                vertical-alignment: center;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Section Title: Apps
+        HorizontalLayout {
+            alignment: space-between;
+            Text {
+                text: "📱 APPLICATION RUNTIME PERMISSIONS (LEVEL 2)";
+                font-size: 12px;
+                font-weight: 700;
+                color: #00e676;
+            }
+            Text {
+                text: "Click any button to toggle Allow / Denied";
+                font-size: 11px;
+                color: #718096;
+            }
+        }
+
+        // Scrollable App List
+        ScrollView {
+            VerticalLayout {
+                spacing: 10px;
+
+                for app in root.apps-model: Rectangle {
+                    background: #151b27;
+                    border-radius: 10px;
+                    border-width: 1px;
+                    border-color: #242f44;
+                    height: 72px;
+
+                    HorizontalLayout {
+                        padding-left: 14px;
+                        padding-right: 14px;
+                        spacing: 12px;
+                        alignment: space-between;
+
+                        // App Information
+                        VerticalLayout {
+                            alignment: center;
+                            spacing: 4px;
+                            Text {
+                                text: app.display-name;
+                                font-size: 15px;
+                                font-weight: 600;
+                                color: #ffffff;
+                            }
+                            Text {
+                                text: "ID: " + app.app-id;
+                                font-size: 11px;
+                                color: #718096;
+                            }
+                        }
+
+                        // App Permission Toggles
+                        HorizontalLayout {
+                            alignment: center;
+                            spacing: 10px;
+
+                            // Microphone Button
+                            Rectangle {
+                                width: 125px;
+                                height: 36px;
+                                border-radius: 18px;
+                                background: app.mic-is-allowed ? #133324 : #331818;
+                                border-width: 1px;
+                                border-color: app.mic-is-allowed ? #00e676 : #ff5252;
+
+                                TouchArea {
+                                    clicked => { root.toggle-app-mic(app.app-id); }
+                                }
+
+                                Text {
+                                    text: "🎙️ " + app.mic-status;
+                                    font-size: 11px;
+                                    font-weight: 600;
+                                    color: app.mic-is-allowed ? #00e676 : #ff8585;
+                                    horizontal-alignment: center;
+                                    vertical-alignment: center;
+                                }
+                            }
+
+                            // Camera Button
+                            Rectangle {
+                                width: 125px;
+                                height: 36px;
+                                border-radius: 18px;
+                                background: app.cam-is-allowed ? #133324 : #331818;
+                                border-width: 1px;
+                                border-color: app.cam-is-allowed ? #00e676 : #ff5252;
+
+                                TouchArea {
+                                    clicked => { root.toggle-app-cam(app.app-id); }
+                                }
+
+                                Text {
+                                    text: "📷 " + app.cam-status;
+                                    font-size: 11px;
+                                    font-weight: 600;
+                                    color: app.cam-is-allowed ? #00e676 : #ff8585;
+                                    horizontal-alignment: center;
+                                    vertical-alignment: center;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Bottom Bar
+        HorizontalLayout {
+            alignment: space-between;
+            Text {
+                text: "🛡️ DGPL Enterprise Security · Instant SQLite In-Memory WAL Sync";
+                font-size: 11px;
+                color: #718096;
+                vertical-alignment: center;
+            }
+        }
+    }
+}

@@ -1,65 +1,72 @@
-use std::sync::{Arc, Mutex};
+use std::collections::HashSet;
 use std::time::Duration;
 use ksni::{menu::*, Icon, MenuItem, ToolTip, Tray};
 
-use dgpl_permission_manager_core::types::{ActiveStreamInfo, SensorStatus, SensorType};
+use dgpl_permission_manager_core::types::{ActiveStreamInfo, PermissionState, SensorStatus, SensorType};
 use dgpl_permission_manager_core::{PermissionEngine, PipeWireBroker};
 use crate::tray_icons;
 
 pub struct PrivacyTray {
     engine: PermissionEngine,
-    privacy_active: Arc<Mutex<bool>>,
-    active_summary: Arc<Mutex<String>>,
-    active_streams: Arc<Mutex<Vec<ActiveStreamInfo>>>,
-    session_override_mode: Arc<Mutex<bool>>,
+    privacy_active: bool,
+    active_summary: String,
+    active_streams: Vec<ActiveStreamInfo>,
+    session_override_mode: bool,
 }
 
 impl PrivacyTray {
     pub fn new(engine: PermissionEngine) -> Self {
+        let (active, streams) = engine.get_privacy_dot_active();
+        let summary = if active {
+            let mut unique_entries = HashSet::new();
+            let mut names = Vec::new();
+            for s in &streams {
+                let entry = format!("{} ({})", s.app_name, s.sensor);
+                if unique_entries.insert(entry.clone()) {
+                    names.push(entry);
+                }
+            }
+            format!("In use by: {}", names.join(", "))
+        } else {
+            "Zero sensors active (Protected)".to_string()
+        };
+
         Self {
             engine,
-            privacy_active: Arc::new(Mutex::new(false)),
-            active_summary: Arc::new(Mutex::new("Zero sensors active".to_string())),
-            active_streams: Arc::new(Mutex::new(Vec::new())),
-            session_override_mode: Arc::new(Mutex::new(false)),
+            privacy_active: active,
+            active_summary: summary,
+            active_streams: streams,
+            session_override_mode: false,
         }
     }
 
-    pub fn start_monitor_thread(&self) {
-        let engine = self.engine.clone();
-        let privacy_active = self.privacy_active.clone();
-        let active_summary = self.active_summary.clone();
-        let active_streams = self.active_streams.clone();
+    pub fn update_stream_state(&mut self) {
+        let (active, streams) = self.engine.get_privacy_dot_active();
+        self.privacy_active = active;
+        self.active_streams = streams.clone();
+        if active {
+            let mut unique_entries = HashSet::new();
+            let mut names = Vec::new();
+            for s in &streams {
+                let entry = format!("{} ({})", s.app_name, s.sensor);
+                if unique_entries.insert(entry.clone()) {
+                    names.push(entry);
+                }
+            }
+            self.active_summary = format!("In use by: {}", names.join(", "));
+        } else {
+            self.active_summary = "Zero sensors active (Protected)".to_string();
+        }
+    }
 
+    pub fn start_monitor_thread(handle: ksni::blocking::Handle<PrivacyTray>) {
+        let handle_clone = handle.clone();
         std::thread::spawn(move || {
-            loop {
-                let (active, streams) = engine.get_privacy_dot_active();
-                {
-                    let mut a_lock = privacy_active.lock().unwrap();
-                    *a_lock = active;
-                }
-                {
-                    let mut st_lock = active_streams.lock().unwrap();
-                    *st_lock = streams.clone();
-                }
-                {
-                    let mut s_lock = active_summary.lock().unwrap();
-                    if active {
-                        let mut unique_entries = std::collections::HashSet::new();
-                        let mut names = Vec::new();
-                        for s in &streams {
-                            let entry = format!("{} ({})", s.app_name, s.sensor);
-                            if unique_entries.insert(entry.clone()) {
-                                names.push(entry);
-                            }
-                        }
-                        *s_lock = format!("In use by: {}", names.join(", "));
-                    } else {
-                        *s_lock = "Zero sensors active (Protected)".to_string();
-                    }
-                }
-
+            while !handle_clone.is_closed() {
                 std::thread::sleep(Duration::from_millis(1000));
+                handle_clone.update(|t| {
+                    t.update_stream_state();
+                });
             }
         });
     }
@@ -75,8 +82,7 @@ impl Tray for PrivacyTray {
     }
 
     fn icon_name(&self) -> String {
-        let is_active = *self.privacy_active.lock().unwrap();
-        if is_active {
+        if self.privacy_active {
             "camera-video-symbolic".to_string()
         } else {
             "security-high".to_string()
@@ -84,8 +90,7 @@ impl Tray for PrivacyTray {
     }
 
     fn icon_pixmap(&self) -> Vec<Icon> {
-        let is_active = *self.privacy_active.lock().unwrap();
-        if is_active {
+        if self.privacy_active {
             vec![tray_icons::generate_green_privacy_dot_icon()]
         } else {
             vec![tray_icons::generate_shield_icon()]
@@ -93,10 +98,7 @@ impl Tray for PrivacyTray {
     }
 
     fn tool_tip(&self) -> ToolTip {
-        let is_active = *self.privacy_active.lock().unwrap();
-        let summary = self.active_summary.lock().unwrap().clone();
-
-        let title = if is_active {
+        let title = if self.privacy_active {
             "🟢 DGPL Privacy Dot: SENSORS IN USE".to_string()
         } else {
             "🛡️ DGPL Privacy: Sensors Protected".to_string()
@@ -104,17 +106,17 @@ impl Tray for PrivacyTray {
 
         ToolTip {
             title,
-            description: summary,
+            description: self.active_summary.clone(),
             icon_name: self.icon_name(),
             icon_pixmap: self.icon_pixmap(),
         }
     }
 
     fn menu(&self) -> Vec<MenuItem<Self>> {
-        let is_active = *self.privacy_active.lock().unwrap();
-        let summary = self.active_summary.lock().unwrap().clone();
-        let streams = self.active_streams.lock().unwrap().clone();
-        let is_session_mode = *self.session_override_mode.lock().unwrap();
+        let is_active = self.privacy_active;
+        let summary = self.active_summary.clone();
+        let streams = self.active_streams.clone();
+        let is_session_mode = self.session_override_mode;
 
         let mut menu_items: Vec<MenuItem<Self>> = Vec::new();
 
@@ -146,7 +148,7 @@ impl Tray for PrivacyTray {
             menu_items.push(MenuItem::Separator);
             menu_items.push(
                 StandardItem {
-                    label: "🔴 ACTIVE SENSORS IN USE (CLICK TO BLOCK):".to_string(),
+                    label: "🔴 ACTIVE SENSORS IN USE:".to_string(),
                     enabled: false,
                     ..Default::default()
                 }.into()
@@ -166,14 +168,30 @@ impl Tray for PrivacyTray {
                     }.into()
                 );
 
+                // Option A: Temporary cut/mute (does NOT permanently deny app)
+                let a_name1 = app_name.clone();
                 menu_items.push(
                     StandardItem {
-                        label: format!("    ⛔ Block {} & Cut Stream", app_name),
+                        label: format!("    ⏹️ Mute & Cut Stream (Temporary)"),
+                        activate: Box::new(move |this: &mut Self| {
+                            let _ = PipeWireBroker::mute_stream_node(node_id, true);
+                            this.engine.record_stream_end(node_id);
+                            println!("⏹️ Muted active stream node {} for [{}] ({}) via tray click", node_id, a_name1, sensor);
+                        }),
+                        ..Default::default()
+                    }.into()
+                );
+
+                // Option B: Permanent revocation/deny
+                let a_name2 = app_name.clone();
+                menu_items.push(
+                    StandardItem {
+                        label: format!("    ⛔ Block App & Deny {} (Permanent)", sensor),
                         activate: Box::new(move |this: &mut Self| {
                             let _ = PipeWireBroker::mute_stream_node(node_id, true);
                             this.engine.record_stream_end(node_id);
                             this.engine.deny(pid, sensor);
-                            println!("⛔ Instantly blocked stream node {} for [{}] ({}) via tray click", node_id, app_name, sensor);
+                            println!("⛔ Permanently revoked permission and blocked stream node {} for [{}] ({}) via tray click", node_id, a_name2, sensor);
                         }),
                         ..Default::default()
                     }.into()
@@ -181,7 +199,102 @@ impl Tray for PrivacyTray {
             }
         }
 
-        // 3. Section: Level 1 Hardware Killswitches
+        // 3. Section: Manage App Permissions (1-click interactive toggles)
+        let apps = {
+            let ledger = self.engine.ledger.lock().unwrap();
+            ledger.list_apps()
+        };
+
+        if !apps.is_empty() {
+            let mut app_submenus: Vec<MenuItem<Self>> = Vec::new();
+
+            for (_, app_rec) in &apps {
+                let app_id = app_rec.app_id.clone();
+                let app_display = app_rec.display_name.clone();
+
+                let mut sensor_items: Vec<MenuItem<Self>> = Vec::new();
+                for sensor in &[SensorType::Microphone, SensorType::Camera, SensorType::Location, SensorType::ScreenCast] {
+                    let perm_state = app_rec.permissions.get(sensor).cloned();
+                    let current_label = match &perm_state {
+                        Some(p) => p.label(),
+                        None => "Ask on use",
+                    };
+
+                    let s = *sensor;
+                    let aid1 = app_id.clone();
+                    let aid2 = app_id.clone();
+                    let aid3 = app_id.clone();
+
+                    sensor_items.push(
+                        SubMenu {
+                            label: format!("{} {}: [{}]", sensor.icon(), sensor, current_label),
+                            submenu: vec![
+                                StandardItem {
+                                    label: "  🟢 Allow (While using the app)".to_string(),
+                                    activate: Box::new(move |this: &mut Self| {
+                                        let _ = this.engine.grant_by_app_id_or_query(&aid1, s, PermissionState::WhileUsingApp);
+                                        for st in PipeWireBroker::scan_active_streams() {
+                                            if st.app_id.eq_ignore_ascii_case(&aid1) && st.sensor == s {
+                                                let _ = PipeWireBroker::mute_stream_node(st.node_id, false);
+                                            }
+                                        }
+                                        println!("✅ Updated [{}] ({}) permission to WhileUsingApp", aid1, s);
+                                    }),
+                                    ..Default::default()
+                                }.into(),
+                                StandardItem {
+                                    label: "  ⭐ Allow Always".to_string(),
+                                    activate: Box::new(move |this: &mut Self| {
+                                        let _ = this.engine.grant_by_app_id_or_query(&aid2, s, PermissionState::AllowAlways);
+                                        for st in PipeWireBroker::scan_active_streams() {
+                                            if st.app_id.eq_ignore_ascii_case(&aid2) && st.sensor == s {
+                                                let _ = PipeWireBroker::mute_stream_node(st.node_id, false);
+                                            }
+                                        }
+                                        println!("✅ Updated [{}] ({}) permission to AllowAlways", aid2, s);
+                                    }),
+                                    ..Default::default()
+                                }.into(),
+                                StandardItem {
+                                    label: "  ⛔ Deny / Block".to_string(),
+                                    activate: Box::new(move |this: &mut Self| {
+                                        let _ = this.engine.grant_by_app_id_or_query(&aid3, s, PermissionState::Denied);
+                                        for st in PipeWireBroker::scan_active_streams() {
+                                            if st.app_id.eq_ignore_ascii_case(&aid3) && st.sensor == s {
+                                                let _ = PipeWireBroker::mute_stream_node(st.node_id, true);
+                                                this.engine.record_stream_end(st.node_id);
+                                            }
+                                        }
+                                        println!("⛔ Updated [{}] ({}) permission to Denied", aid3, s);
+                                    }),
+                                    ..Default::default()
+                                }.into(),
+                            ],
+                            ..Default::default()
+                        }.into()
+                    );
+                }
+
+                app_submenus.push(
+                    SubMenu {
+                        label: format!("📦 {}", app_display),
+                        submenu: sensor_items,
+                        ..Default::default()
+                    }.into()
+                );
+            }
+
+            menu_items.push(MenuItem::Separator);
+            menu_items.push(
+                SubMenu {
+                    label: "📱 Manage App Permissions".to_string(),
+                    submenu: app_submenus,
+                    ..Default::default()
+                }.into()
+            );
+        }
+
+        // 4. Section: Level 1 Hardware Killswitches
         menu_items.push(MenuItem::Separator);
         menu_items.push(
             StandardItem {
@@ -201,8 +314,7 @@ impl Tray for PrivacyTray {
             StandardItem {
                 label: mode_label.to_string(),
                 activate: Box::new(move |this: &mut Self| {
-                    let mut m = this.session_override_mode.lock().unwrap();
-                    *m = !*m;
+                    this.session_override_mode = !this.session_override_mode;
                 }),
                 ..Default::default()
             }.into()
@@ -219,7 +331,7 @@ impl Tray for PrivacyTray {
             StandardItem {
                 label: cam_label,
                 activate: Box::new(move |this: &mut Self| {
-                    let sess = *this.session_override_mode.lock().unwrap();
+                    let sess = this.session_override_mode;
                     let current = this.engine.get_sensor_hardware(SensorType::Camera);
                     let new_st = if current.is_enabled() { SensorStatus::Disabled } else { SensorStatus::Enabled };
                     if sess {
@@ -243,7 +355,7 @@ impl Tray for PrivacyTray {
             StandardItem {
                 label: mic_label,
                 activate: Box::new(move |this: &mut Self| {
-                    let sess = *this.session_override_mode.lock().unwrap();
+                    let sess = this.session_override_mode;
                     let current = this.engine.get_sensor_hardware(SensorType::Microphone);
                     let new_st = if current.is_enabled() { SensorStatus::Disabled } else { SensorStatus::Enabled };
                     if sess {
@@ -267,7 +379,7 @@ impl Tray for PrivacyTray {
             StandardItem {
                 label: loc_label,
                 activate: Box::new(move |this: &mut Self| {
-                    let sess = *this.session_override_mode.lock().unwrap();
+                    let sess = this.session_override_mode;
                     let current = this.engine.get_sensor_hardware(SensorType::Location);
                     let new_st = if current.is_enabled() { SensorStatus::Disabled } else { SensorStatus::Enabled };
                     if sess {
@@ -280,8 +392,21 @@ impl Tray for PrivacyTray {
             }.into()
         );
 
-        // 4. Section: Privacy Dashboard & Management
+        // 5. Section: Visual Dashboard & Privacy Timeline
         menu_items.push(MenuItem::Separator);
+        menu_items.push(
+            StandardItem {
+                label: "⚙️ Open Permission Manager Dashboard (GUI)".to_string(),
+                activate: Box::new(|_| {
+                    std::process::Command::new("dgpl-perm")
+                        .arg("manage")
+                        .spawn()
+                        .ok();
+                }),
+                ..Default::default()
+            }.into()
+        );
+
         menu_items.push(
             StandardItem {
                 label: "📜 Open Privacy Access History Timeline".to_string(),
