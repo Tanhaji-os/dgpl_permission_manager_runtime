@@ -1,7 +1,7 @@
 use std::rc::Rc;
-use slint::{ComponentHandle, ModelRc, VecModel};
+use slint::{Color, ComponentHandle, ModelRc, VecModel};
 use dgpl_permission_manager_core::types::{PermissionState, SensorStatus, SensorType};
-use dgpl_permission_manager_core::PermissionEngine;
+use dgpl_permission_manager_core::{PermissionEngine, PipeWireBroker};
 use crate::prompt_ui::{AppPermissionItem, PermissionManagerWindow};
 
 pub struct ManagerDialog;
@@ -11,7 +11,7 @@ impl ManagerDialog {
         let window = PermissionManagerWindow::new().unwrap();
         Self::refresh_state(&window, &engine);
 
-        // Callbacks
+        // Hardware Sensor Toggle Callback
         let e1 = engine.clone();
         let w1 = window.as_weak();
         window.on_toggle_hardware_sensor(move |sensor_name| {
@@ -29,71 +29,57 @@ impl ManagerDialog {
             }
         });
 
+        // Granular App Sensor Permission Setter Callback
         let e2 = engine.clone();
         let w2 = window.as_weak();
-        window.on_toggle_app_mic(move |app_id| {
+        window.on_set_app_sensor_perm(move |app_id, sensor_str, mode_str| {
             let app_id_str = app_id.as_str();
-            let mut is_allowed = false;
-            {
-                let ledger = e2.ledger.lock().unwrap();
-                let apps = ledger.list_apps();
-                if let Some(app) = apps.get(&app_id_str.to_lowercase()) {
-                    if let Some(perm) = app.permissions.get(&SensorType::Microphone) {
-                        is_allowed = perm.is_allowed(chrono::Local::now().timestamp());
+            let sensor_opt = SensorType::from_str_loose(&sensor_str);
+            if let Some(sensor) = sensor_opt {
+                let new_state = match mode_str.as_str() {
+                    "always" => PermissionState::AllowAlways,
+                    "deny" | "denied" | "dont_allow" => PermissionState::Denied,
+                    _ => PermissionState::WhileUsingApp,
+                };
+
+                let _ = e2.grant_by_app_id_or_query(app_id_str, sensor, new_state.clone());
+
+                // If newly allowed, dynamically un-mute any active PipeWire stream node for this app
+                if matches!(new_state, PermissionState::WhileUsingApp | PermissionState::AllowAlways) {
+                    for s in PipeWireBroker::scan_active_streams() {
+                        if s.app_id.eq_ignore_ascii_case(app_id_str) && s.sensor == sensor {
+                            let _ = PipeWireBroker::mute_stream_node(s.node_id, false);
+                        }
+                    }
+                } else if matches!(new_state, PermissionState::Denied) {
+                    // Mute immediately if denied
+                    for s in PipeWireBroker::scan_active_streams() {
+                        if s.app_id.eq_ignore_ascii_case(app_id_str) && s.sensor == sensor {
+                            let _ = PipeWireBroker::mute_stream_node(s.node_id, true);
+                        }
                     }
                 }
-            }
 
-            let new_state = if is_allowed {
-                PermissionState::Denied
-            } else {
-                PermissionState::WhileUsingApp
-            };
-
-            let _ = e2.grant_by_app_id_or_query(app_id_str, SensorType::Microphone, new_state);
-
-            // If newly allowed, unmute any active PipeWire stream node for this app
-            if !is_allowed {
-                for s in dgpl_permission_manager_core::PipeWireBroker::scan_active_streams() {
-                    if s.app_id.eq_ignore_ascii_case(app_id_str) && s.sensor == SensorType::Microphone {
-                        let _ = dgpl_permission_manager_core::PipeWireBroker::mute_stream_node(s.node_id, false);
-                    }
+                if let Some(w) = w2.upgrade() {
+                    Self::refresh_state(&w, &e2);
                 }
-            }
-
-            if let Some(w) = w2.upgrade() {
-                Self::refresh_state(&w, &e2);
             }
         });
 
-        let e3 = engine.clone();
+        // Mute & Cut Active Streams Callback
         let w3 = window.as_weak();
-        window.on_toggle_app_cam(move |app_id| {
-            let app_id_str = app_id.as_str();
-            let mut is_allowed = false;
-            {
-                let ledger = e3.ledger.lock().unwrap();
-                let apps = ledger.list_apps();
-                if let Some(app) = apps.get(&app_id_str.to_lowercase()) {
-                    if let Some(perm) = app.permissions.get(&SensorType::Camera) {
-                        is_allowed = perm.is_allowed(chrono::Local::now().timestamp());
-                    }
-                }
+        let e3 = engine.clone();
+        window.on_cut_all_streams(move || {
+            let active = PipeWireBroker::scan_active_streams();
+            for s in active {
+                let _ = PipeWireBroker::mute_stream_node(s.node_id, true);
             }
-
-            let new_state = if is_allowed {
-                PermissionState::Denied
-            } else {
-                PermissionState::WhileUsingApp
-            };
-
-            let _ = e3.grant_by_app_id_or_query(app_id_str, SensorType::Camera, new_state);
-
             if let Some(w) = w3.upgrade() {
                 Self::refresh_state(&w, &e3);
             }
         });
 
+        // Refresh Callback
         let e4 = engine.clone();
         let w4 = window.as_weak();
         window.on_refresh_requested(move || {
@@ -102,16 +88,45 @@ impl ManagerDialog {
             }
         });
 
+        // Close Callback
+        let w5 = window.as_weak();
+        window.on_close_window(move || {
+            if let Some(w) = w5.upgrade() {
+                let _ = w.hide();
+            }
+        });
+
         let _ = window.show();
         let _ = slint::run_event_loop();
     }
 
     fn refresh_state(window: &PermissionManagerWindow, engine: &PermissionEngine) {
+        // Hardware sensor killswitches
         window.set_cam_enabled(engine.get_sensor_hardware(SensorType::Camera).is_enabled());
         window.set_mic_enabled(engine.get_sensor_hardware(SensorType::Microphone).is_enabled());
         window.set_loc_enabled(engine.get_sensor_hardware(SensorType::Location).is_enabled());
         window.set_screen_enabled(engine.get_sensor_hardware(SensorType::ScreenCast).is_enabled());
 
+        // Live active stream telemetry from PipeWire
+        let active_streams = PipeWireBroker::scan_active_streams();
+        let has_streams = !active_streams.is_empty();
+        window.set_has_active_streams(has_streams);
+
+        if has_streams {
+            let mut summary_parts = Vec::new();
+            for s in &active_streams {
+                summary_parts.push(format!("{} (Node {}, {})", s.app_name, s.node_id, s.sensor));
+            }
+            window.set_privacy_status_text(format!("🟢 Sensors In Use ({} Active)", active_streams.len()).into());
+            window.set_privacy_status_color(Color::from_rgb_u8(255, 171, 0)); // Amber Gold for live hardware
+            window.set_active_streams_summary(format!("In use by: {}", summary_parts.join(" · ")).into());
+        } else {
+            window.set_privacy_status_text("⚪ Idle (Hardware Quiet · Protected)".into());
+            window.set_privacy_status_color(Color::from_rgb_u8(0, 230, 118)); // Emerald Green for policy
+            window.set_active_streams_summary("No applications currently accessing camera, mic, or screen.".into());
+        }
+
+        // Apps list from SQLite WAL ledger
         let ledger = engine.ledger.lock().unwrap();
         let apps = ledger.list_apps();
         let now = chrono::Local::now().timestamp();
@@ -120,6 +135,8 @@ impl ManagerDialog {
         for (_, rec) in apps {
             let mic_perm = rec.permissions.get(&SensorType::Microphone);
             let cam_perm = rec.permissions.get(&SensorType::Camera);
+            let loc_perm = rec.permissions.get(&SensorType::Location);
+            let screen_perm = rec.permissions.get(&SensorType::ScreenCast);
 
             let mic_is_allowed = mic_perm.map(|p| p.is_allowed(now)).unwrap_or(false);
             let cam_is_allowed = cam_perm.map(|p| p.is_allowed(now)).unwrap_or(false);
@@ -136,19 +153,47 @@ impl ManagerDialog {
                 "Ask on use".to_string()
             };
 
+            let loc_status = if let Some(p) = loc_perm {
+                p.label().to_string()
+            } else {
+                "Ask on use".to_string()
+            };
+
+            let screen_status = if let Some(p) = screen_perm {
+                p.label().to_string()
+            } else {
+                "Ask on use".to_string()
+            };
+
             let binary_name = std::path::Path::new(&rec.exe_path)
                 .file_name()
                 .map(|f| f.to_string_lossy().to_string())
                 .unwrap_or_else(|| rec.display_name.clone());
 
+            let is_streaming = active_streams
+                .iter()
+                .any(|s| s.app_id.eq_ignore_ascii_case(&rec.app_id));
+
+            let last_accessed = rec
+                .last_used
+                .values()
+                .max_by_key(|u| u.last_used_epoch)
+                .map(|u| u.last_used_ist.clone())
+                .unwrap_or_default();
+
             items.push(AppPermissionItem {
                 app_id: rec.app_id.into(),
                 display_name: rec.display_name.into(),
                 binary_name: binary_name.into(),
+                exe_path: rec.exe_path.into(),
+                last_accessed: last_accessed.into(),
                 mic_status: mic_status.into(),
                 cam_status: cam_status.into(),
+                loc_status: loc_status.into(),
+                screen_status: screen_status.into(),
                 mic_is_allowed,
                 cam_is_allowed,
+                is_streaming,
             });
         }
 
@@ -157,4 +202,3 @@ impl ManagerDialog {
         window.set_apps_model(model);
     }
 }
-

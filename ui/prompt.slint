@@ -4,10 +4,161 @@ export struct AppPermissionItem {
     app-id: string,
     display-name: string,
     binary-name: string,
+    exe-path: string,
+    last-accessed: string,
     mic-status: string,
     cam-status: string,
+    loc-status: string,
+    screen-status: string,
     mic-is-allowed: bool,
     cam-is-allowed: bool,
+    is-streaming: bool,
+}
+
+component GlassCard inherits Rectangle {
+    in property <string> title: "";
+    in property <color> accent_color: #00e5ff;
+    in property <bool> is_alert: false;
+    
+    background: root.is_alert ? #2a0b12ee : #141724ee;
+    border-radius: 12px;
+    border-width: root.is_alert ? 1.5px : 1px;
+    border-color: root.is_alert ? #ff1744 : #262c40;
+    clip: true;
+    animate border-color { duration: 150ms; }
+    animate background { duration: 150ms; }
+
+    VerticalLayout {
+        padding: 14px;
+        spacing: 8px;
+
+        if root.title != "": HorizontalLayout {
+            spacing: 6px;
+            Rectangle {
+                width: 3px;
+                height: 14px;
+                background: root.accent_color;
+                border-radius: 1.5px;
+            }
+            Text {
+                text: root.title;
+                font-size: 11px;
+                font-weight: 700;
+                color: root.is_alert ? #ff5252 : #8c96b5;
+                letter-spacing: 0.5px;
+            }
+        }
+
+        @children
+    }
+}
+
+component ActionButton inherits Rectangle {
+    in property <string> text: "";
+    in property <color> btn_color: #1e2336;
+    in property <color> text_color: #ffffff;
+    in property <bool> is_active: false;
+    in property <color> active_color: #00e676;
+    in property <bool> is_current_hw: false;
+    in property <color> current_hw_color: #ffab00;
+    callback clicked();
+
+    background: root.is_active ? root.active_color.transparentize(85%) :
+                (root.is_current_hw ? root.current_hw_color.transparentize(85%) :
+                (touch.has-hover ? #2a314d : root.btn_color));
+    border-radius: 8px;
+    border-width: 1px;
+    border-color: root.is_active ? root.active_color :
+                 (root.is_current_hw ? root.current_hw_color :
+                 (touch.has-hover ? #3d476e : #2b3350));
+    height: 32px;
+    animate background { duration: 120ms; }
+    animate border-color { duration: 120ms; }
+
+    touch := TouchArea {
+        clicked => { root.clicked(); }
+    }
+
+    Text {
+        text: root.text;
+        font-size: 11px;
+        font-weight: (root.is_active || root.is_current_hw) ? 700 : 600;
+        color: root.is_active ? root.active_color :
+               (root.is_current_hw ? root.current_hw_color :
+               (touch.has-hover ? #ffffff : root.text_color));
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+}
+
+component PreviewBubble inherits Rectangle {
+    in property <string> main_text: "";
+    in property <string> sub_text: "";
+    in property <string> badge_text: "";
+    in property <color> accent_color: #00e5ff;
+
+    background: #141829ee;
+    border-radius: 10px;
+    border-width: 1px;
+    border-color: root.accent_color;
+    height: 38px;
+    clip: true;
+    animate border-color { duration: 120ms; }
+
+    HorizontalLayout {
+        padding-left: 12px;
+        padding-right: 12px;
+        spacing: 8px;
+        alignment: center;
+
+        Rectangle {
+            width: 8px;
+            height: 8px;
+            border-radius: 4px;
+            background: root.accent_color;
+            y: (parent.height - self.height) / 2;
+        }
+
+        Text {
+            text: root.main_text;
+            font-size: 12px;
+            font-weight: 800;
+            color: #ffffff;
+            vertical-alignment: center;
+        }
+
+        Text {
+            text: root.sub_text;
+            font-size: 11px;
+            font-weight: 600;
+            color: #8c96b5;
+            vertical-alignment: center;
+        }
+
+        Rectangle { } // Spacer
+
+        if root.badge_text != "": Rectangle {
+            background: root.accent_color.transparentize(80%);
+            border-radius: 6px;
+            border-width: 1px;
+            border-color: root.accent_color;
+            height: 22px;
+            y: (parent.height - self.height) / 2;
+
+            HorizontalLayout {
+                padding-left: 8px;
+                padding-right: 8px;
+                alignment: center;
+                Text {
+                    text: root.badge_text;
+                    font-size: 10px;
+                    font-weight: 700;
+                    color: root.accent_color;
+                    vertical-alignment: center;
+                }
+            }
+        }
+    }
 }
 
 export component PermissionPromptWindow inherits Window {
@@ -130,7 +281,6 @@ export component PermissionPromptWindow inherits Window {
         if !root.is-sensor-disabled-mode : VerticalLayout {
             spacing: 10px;
 
-            // Option 1: While using the app
             Rectangle {
                 height: 48px;
                 border-radius: 24px;
@@ -152,7 +302,6 @@ export component PermissionPromptWindow inherits Window {
                 }
             }
 
-            // Option 2: Only this time
             Rectangle {
                 height: 48px;
                 border-radius: 24px;
@@ -174,7 +323,6 @@ export component PermissionPromptWindow inherits Window {
                 }
             }
 
-            // Option 3: Don't allow
             Rectangle {
                 height: 48px;
                 border-radius: 24px;
@@ -201,7 +349,6 @@ export component PermissionPromptWindow inherits Window {
         if root.is-sensor-disabled-mode : VerticalLayout {
             spacing: 10px;
 
-            // Turn on sensor & Allow Always
             Rectangle {
                 height: 46px;
                 border-radius: 23px;
@@ -223,7 +370,6 @@ export component PermissionPromptWindow inherits Window {
                 }
             }
 
-            // Turn on for this session only
             Rectangle {
                 height: 46px;
                 border-radius: 23px;
@@ -245,7 +391,6 @@ export component PermissionPromptWindow inherits Window {
                 }
             }
 
-            // Keep sensor turned off
             Rectangle {
                 height: 46px;
                 border-radius: 23px;
@@ -268,7 +413,6 @@ export component PermissionPromptWindow inherits Window {
             }
         }
 
-        // Footer Branding
         HorizontalLayout {
             alignment: center;
             Text {
@@ -281,286 +425,473 @@ export component PermissionPromptWindow inherits Window {
 }
 
 export component PermissionManagerWindow inherits Window {
-    title: "DGPL Permission Manager — App Permissions Dashboard";
-    width: 600px;
-    height: 640px;
-    background: #10141d;
-    always-on-top: false;
+    title: "👑 OP Workstation Permission Control Center";
+    preferred-width: 680px;
+    preferred-height: 860px;
+    min-width: 620px;
+    min-height: 720px;
+    background: #0b0d14;
 
-    in property <[AppPermissionItem]> apps-model: [];
-    in property <bool> cam-enabled: true;
-    in property <bool> mic-enabled: true;
-    in property <bool> loc-enabled: true;
-    in property <bool> screen-enabled: true;
+    in-out property <[AppPermissionItem]> apps-model: [];
+    in-out property <bool> cam-enabled: true;
+    in-out property <bool> mic-enabled: true;
+    in-out property <bool> loc-enabled: true;
+    in-out property <bool> screen-enabled: true;
+
+    in-out property <bool> has-active-streams: false;
+    in-out property <string> privacy-status-text: "⚪ Idle (Hardware Quiet)";
+    in-out property <color> privacy-status-color: #00e676;
+    in-out property <string> active-streams-summary: "No applications currently accessing sensors";
+    in-out property <string> broker-status-text: "Kernel inotify armed · PipeWire listener active";
+    in-out property <string> banner-text: "🔒 Android-Style 2-Level Runtime Permissions Active · SQLite WAL Engine";
 
     callback toggle-hardware-sensor(string);
-    callback toggle-app-mic(string);
-    callback toggle-app-cam(string);
+    callback set-app-sensor-perm(string, string, string); // (app-id, sensor, mode)
+    callback cut-all-streams();
     callback refresh-requested();
+    callback close-window();
 
     VerticalLayout {
-        padding: 20px;
-        spacing: 16px;
+        padding: 16px;
+        spacing: 12px;
 
-        // Title Header
+        // 1. Header Bar
         HorizontalLayout {
-            alignment: space-between;
+            height: 48px;
+            spacing: 12px;
+
             VerticalLayout {
-                spacing: 4px;
+                alignment: center;
                 Text {
-                    text: "🛡️ DGPL Permission Manager";
-                    font-size: 20px;
-                    font-weight: 700;
+                    text: "👑 OP WORKSTATION PERMISSION CONTROL CENTER";
+                    font-size: 15px;
+                    font-weight: 800;
                     color: #ffffff;
+                    letter-spacing: 0.8px;
                 }
                 Text {
-                    text: "Android-style hardware killswitches & desktop application runtime permissions";
-                    font-size: 12px;
-                    color: #a0aec0;
+                    text: "Linux Workstation Privacy & Security Architecture · SQLite WAL";
+                    font-size: 11px;
+                    color: #6c789c;
                 }
             }
 
+            Rectangle { } // Spacer
+
+            // Live status badge
             Rectangle {
-                width: 90px;
+                width: 170px;
                 height: 32px;
                 border-radius: 16px;
-                background: ref-touch.has-hover ? #1f293d : #171d2b;
+                background: root.privacy-status-color.transparentize(85%);
                 border-width: 1px;
-                border-color: #2d3748;
+                border-color: root.privacy-status-color;
+                y: (parent.height - self.height) / 2;
 
-                ref-touch := TouchArea {
-                    clicked => { root.refresh-requested(); }
+                HorizontalLayout {
+                    alignment: center;
+                    spacing: 6px;
+                    Rectangle {
+                        width: 8px;
+                        height: 8px;
+                        border-radius: 4px;
+                        background: root.privacy-status-color;
+                        y: (parent.height - self.height) / 2;
+                    }
+                    Text {
+                        text: root.has-active-streams ? "⚡ Active Streaming" : "🛡️ Hardware Protected";
+                        font-size: 11px;
+                        font-weight: 700;
+                        color: root.privacy-status-color;
+                        vertical-alignment: center;
+                    }
+                }
+            }
+
+            // Close button
+            Rectangle {
+                width: 32px;
+                height: 32px;
+                border-radius: 16px;
+                background: close-touch.has-hover ? #ff525233 : #1e2336;
+                border-width: 1px;
+                border-color: close-touch.has-hover ? #ff5252 : #2b3350;
+                y: (parent.height - self.height) / 2;
+
+                close-touch := TouchArea {
+                    clicked => { root.close-window(); }
                 }
 
                 Text {
-                    text: "🔄 Refresh";
-                    font-size: 12px;
-                    color: #63b3ed;
+                    text: "✕";
+                    font-size: 13px;
+                    font-weight: 700;
+                    color: close-touch.has-hover ? #ff5252 : #8c96b5;
                     horizontal-alignment: center;
                     vertical-alignment: center;
                 }
             }
         }
 
-        // Hardware Sensor Killswitches Cards
-        Rectangle {
-            background: #131926;
-            border-radius: 12px;
-            border-width: 1px;
-            border-color: #202b40;
-            height: 80px;
-
-            VerticalLayout {
-                padding: 10px;
-                spacing: 8px;
-
-                Text {
-                    text: "⚡ LEVEL 1: HARDWARE SENSOR KILLSWITCHES";
-                    font-size: 11px;
-                    font-weight: 700;
-                    color: #ffab00;
-                }
-
-                HorizontalLayout {
-                    spacing: 8px;
-
-                    // Camera Switch
-                    Rectangle {
-                        border-radius: 8px;
-                        background: root.cam-enabled ? #122b1f : #2b1717;
-                        border-width: 1px;
-                        border-color: root.cam-enabled ? #00e676 : #ff5252;
-                        TouchArea { clicked => { root.toggle-hardware-sensor("camera"); } }
-                        HorizontalLayout {
-                            padding-left: 8px; padding-right: 8px;
-                            alignment: center;
-                            Text {
-                                text: root.cam-enabled ? "📷 Cam: ON" : "📷 Cam: OFF";
-                                font-size: 11px;
-                                font-weight: 600;
-                                color: root.cam-enabled ? #00e676 : #ff5252;
-                                vertical-alignment: center;
-                            }
-                        }
-                    }
-
-                    // Mic Switch
-                    Rectangle {
-                        border-radius: 8px;
-                        background: root.mic-enabled ? #122b1f : #2b1717;
-                        border-width: 1px;
-                        border-color: root.mic-enabled ? #00e676 : #ff5252;
-                        TouchArea { clicked => { root.toggle-hardware-sensor("mic"); } }
-                        HorizontalLayout {
-                            padding-left: 8px; padding-right: 8px;
-                            alignment: center;
-                            Text {
-                                text: root.mic-enabled ? "🎙️ Mic: ON" : "🎙️ Mic: OFF";
-                                font-size: 11px;
-                                font-weight: 600;
-                                color: root.mic-enabled ? #00e676 : #ff5252;
-                                vertical-alignment: center;
-                            }
-                        }
-                    }
-
-                    // Location Switch
-                    Rectangle {
-                        border-radius: 8px;
-                        background: root.loc-enabled ? #122b1f : #2b1717;
-                        border-width: 1px;
-                        border-color: root.loc-enabled ? #00e676 : #ff5252;
-                        TouchArea { clicked => { root.toggle-hardware-sensor("location"); } }
-                        HorizontalLayout {
-                            padding-left: 8px; padding-right: 8px;
-                            alignment: center;
-                            Text {
-                                text: root.loc-enabled ? "📍 Loc: ON" : "📍 Loc: OFF";
-                                font-size: 11px;
-                                font-weight: 600;
-                                color: root.loc-enabled ? #00e676 : #ff5252;
-                                vertical-alignment: center;
-                            }
-                        }
-                    }
-
-                    // ScreenCast Switch
-                    Rectangle {
-                        border-radius: 8px;
-                        background: root.screen-enabled ? #122b1f : #2b1717;
-                        border-width: 1px;
-                        border-color: root.screen-enabled ? #00e676 : #ff5252;
-                        TouchArea { clicked => { root.toggle-hardware-sensor("screen"); } }
-                        HorizontalLayout {
-                            padding-left: 8px; padding-right: 8px;
-                            alignment: center;
-                            Text {
-                                text: root.screen-enabled ? "🖥️ Screen: ON" : "🖥️ Screen: OFF";
-                                font-size: 11px;
-                                font-weight: 600;
-                                color: root.screen-enabled ? #00e676 : #ff5252;
-                                vertical-alignment: center;
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
-        // Section Title: Apps
-        HorizontalLayout {
-            alignment: space-between;
-            Text {
-                text: "📱 APPLICATION RUNTIME PERMISSIONS (LEVEL 2)";
-                font-size: 12px;
-                font-weight: 700;
-                color: #00e676;
-            }
-            Text {
-                text: "Click any button to toggle Allow / Denied";
-                font-size: 11px;
-                color: #718096;
-            }
-        }
-
-        // Scrollable App List
+        // 2. Scrollable Body
         ScrollView {
             VerticalLayout {
-                spacing: 10px;
+                spacing: 12px;
 
-                for app in root.apps-model: Rectangle {
-                    background: #151b27;
-                    border-radius: 10px;
-                    border-width: 1px;
-                    border-color: #242f44;
-                    height: 72px;
+                // Telemetry Row 1: Active Privacy Indicator
+                GlassCard {
+                    title: "ANDROID PRIVACY INDICATOR & LIVE STREAMS";
+                    accent_color: root.privacy-status-color;
+
+                    VerticalLayout {
+                        spacing: 10px;
+
+                        PreviewBubble {
+                            main_text: root.privacy-status-text;
+                            sub_text: root.active-streams-summary;
+                            badge_text: root.has-active-streams ? "⚡ LIVE CAPTURE" : "⚪ STANDBY";
+                            accent_color: root.privacy-status-color;
+                        }
+
+                        if root.has-active-streams: HorizontalLayout {
+                            spacing: 8px;
+                            ActionButton {
+                                text: "⏹️ Mute & Cut Active Streams (Temporary)";
+                                btn_color: #381a1a;
+                                text_color: #ff5252;
+                                clicked => { root.cut-all-streams(); }
+                            }
+                            ActionButton {
+                                text: "🔄 Refresh Live State";
+                                btn_color: #1a2c38;
+                                text_color: #00e5ff;
+                                clicked => { root.refresh-requested(); }
+                            }
+                        }
+                    }
+                }
+
+                // Telemetry Row 2: Level 1 Hardware Killswitches
+                GlassCard {
+                    title: "LEVEL 1: HARDWARE SENSOR KILLSWITCHES (KERNEL ISOLATION)";
+                    accent_color: #00e5ff;
+
+                    VerticalLayout {
+                        spacing: 10px;
+
+                        // Microphone
+                        HorizontalLayout {
+                            spacing: 8px;
+                            Text {
+                                text: "🎙️ Mic:";
+                                font-size: 11px;
+                                font-weight: 700;
+                                color: #8c96b5;
+                                vertical-alignment: center;
+                                width: 85px;
+                            }
+                            ActionButton {
+                                text: root.mic-enabled ? "🟢 Enabled (Live)" : "🟢 Enable Active";
+                                is_active: root.mic-enabled;
+                                active_color: #00e676;
+                                clicked => { root.toggle-hardware-sensor("mic"); }
+                            }
+                            ActionButton {
+                                text: !root.mic-enabled ? "🔴 Muted (0.0W)" : "🔴 Mute (0.0W)";
+                                is_active: !root.mic-enabled;
+                                active_color: #ff5252;
+                                clicked => { root.toggle-hardware-sensor("mic"); }
+                            }
+                        }
+
+                        // Camera
+                        HorizontalLayout {
+                            spacing: 8px;
+                            Text {
+                                text: "📷 Webcam:";
+                                font-size: 11px;
+                                font-weight: 700;
+                                color: #8c96b5;
+                                vertical-alignment: center;
+                                width: 85px;
+                            }
+                            ActionButton {
+                                text: root.cam-enabled ? "🟢 Enabled (Live)" : "🟢 Enable Active";
+                                is_active: root.cam-enabled;
+                                active_color: #00e676;
+                                clicked => { root.toggle-hardware-sensor("camera"); }
+                            }
+                            ActionButton {
+                                text: !root.cam-enabled ? "🛡️ Hard Kill (0W)" : "🛡️ Hard Kill (0W)";
+                                is_active: !root.cam-enabled;
+                                active_color: #ff5252;
+                                clicked => { root.toggle-hardware-sensor("camera"); }
+                            }
+                        }
+
+                        // Location
+                        HorizontalLayout {
+                            spacing: 8px;
+                            Text {
+                                text: "📍 Location:";
+                                font-size: 11px;
+                                font-weight: 700;
+                                color: #8c96b5;
+                                vertical-alignment: center;
+                                width: 85px;
+                            }
+                            ActionButton {
+                                text: root.loc-enabled ? "🌐 Allowed (Live)" : "🌐 Allow Active";
+                                is_active: root.loc-enabled;
+                                active_color: #00e676;
+                                clicked => { root.toggle-hardware-sensor("location"); }
+                            }
+                            ActionButton {
+                                text: !root.loc-enabled ? "🛑 Blocked (0.0W)" : "🛑 Block (0.0W)";
+                                is_active: !root.loc-enabled;
+                                active_color: #ff5252;
+                                clicked => { root.toggle-hardware-sensor("location"); }
+                            }
+                        }
+
+                        // ScreenCast
+                        HorizontalLayout {
+                            spacing: 8px;
+                            Text {
+                                text: "🖥️ Screen:";
+                                font-size: 11px;
+                                font-weight: 700;
+                                color: #8c96b5;
+                                vertical-alignment: center;
+                                width: 85px;
+                            }
+                            ActionButton {
+                                text: root.screen-enabled ? "🖥️ Allowed (Live)" : "🖥️ Allow Active";
+                                is_active: root.screen-enabled;
+                                active_color: #00e676;
+                                clicked => { root.toggle-hardware-sensor("screen"); }
+                            }
+                            ActionButton {
+                                text: !root.screen-enabled ? "🛑 Blocked" : "🛑 Block";
+                                is_active: !root.screen-enabled;
+                                active_color: #ff5252;
+                                clicked => { root.toggle-hardware-sensor("screen"); }
+                            }
+                        }
+                    }
+                }
+
+                // Level 2: Registered Applications
+                GlassCard {
+                    title: "LEVEL 2: APPLICATION RUNTIME PERMISSIONS (SQLITE WAL)";
+                    accent_color: #00e676;
+
+                    VerticalLayout {
+                        spacing: 12px;
+
+                        for app in root.apps-model: Rectangle {
+                            background: #141829ee;
+                            border-radius: 10px;
+                            border-width: 1px;
+                            border-color: app.is-streaming ? #ffab00 : #262c40;
+                            clip: true;
+
+                            VerticalLayout {
+                                padding: 12px;
+                                spacing: 10px;
+
+                                // Header row of the App
+                                HorizontalLayout {
+                                    spacing: 10px;
+                                    alignment: space-between;
+
+                                    HorizontalLayout {
+                                        spacing: 10px;
+                                        alignment: center;
+
+                                        // App initial badge
+                                        Rectangle {
+                                            width: 32px;
+                                            height: 32px;
+                                            border-radius: 6px;
+                                            background: app.is-streaming ? #ffab00.transparentize(85%) : #00e676.transparentize(85%);
+                                            border-width: 1px;
+                                            border-color: app.is-streaming ? #ffab00 : #00e676;
+
+                                            Text {
+                                                text: "📦";
+                                                font-size: 14px;
+                                                horizontal-alignment: center;
+                                                vertical-alignment: center;
+                                            }
+                                        }
+
+                                        VerticalLayout {
+                                            spacing: 2px;
+                                            Text {
+                                                text: app.display-name;
+                                                font-size: 14px;
+                                                font-weight: 700;
+                                                color: #ffffff;
+                                            }
+                                            Text {
+                                                text: "ID: " + app.app-id + " (" + app.exe-path + ")";
+                                                font-size: 11px;
+                                                color: #8c96b5;
+                                            }
+                                        }
+                                    }
+
+                                    HorizontalLayout {
+                                        spacing: 6px;
+                                        alignment: center;
+
+                                        if app.is-streaming: Rectangle {
+                                            background: #ffab00.transparentize(80%);
+                                            border-radius: 6px;
+                                            border-width: 1px;
+                                            border-color: #ffab00;
+                                            height: 22px;
+                                            HorizontalLayout {
+                                                padding-left: 6px; padding-right: 6px;
+                                                alignment: center;
+                                                Text {
+                                                    text: "⚡ LIVE STREAMING";
+                                                    font-size: 10px;
+                                                    font-weight: 700;
+                                                    color: #ffab00;
+                                                    vertical-alignment: center;
+                                                }
+                                            }
+                                        }
+
+                                        Text {
+                                            text: app.last-accessed != "" ? ("🕒 " + app.last-accessed) : "Never accessed";
+                                            font-size: 10px;
+                                            color: #6c789c;
+                                            vertical-alignment: center;
+                                        }
+                                    }
+                                }
+
+                                // Sensor Rows
+                                // 1. Microphone Row
+                                HorizontalLayout {
+                                    spacing: 8px;
+                                    Text {
+                                        text: "🎙️ Mic:";
+                                        font-size: 11px;
+                                        font-weight: 700;
+                                        color: #8c96b5;
+                                        vertical-alignment: center;
+                                        width: 65px;
+                                    }
+                                    ActionButton {
+                                        text: "🟢 While Using";
+                                        is_active: app.mic-status == "While using app";
+                                        active_color: #00e676;
+                                        clicked => { root.set-app-sensor-perm(app.app-id, "microphone", "while-using"); }
+                                    }
+                                    ActionButton {
+                                        text: "⭐ Always";
+                                        is_active: app.mic-status == "Always";
+                                        active_color: #00e5ff;
+                                        clicked => { root.set-app-sensor-perm(app.app-id, "microphone", "always"); }
+                                    }
+                                    ActionButton {
+                                        text: "⛔ Deny";
+                                        is_active: app.mic-status == "Denied";
+                                        active_color: #ff5252;
+                                        clicked => { root.set-app-sensor-perm(app.app-id, "microphone", "deny"); }
+                                    }
+                                }
+
+                                // 2. Camera Row
+                                HorizontalLayout {
+                                    spacing: 8px;
+                                    Text {
+                                        text: "📷 Cam:";
+                                        font-size: 11px;
+                                        font-weight: 700;
+                                        color: #8c96b5;
+                                        vertical-alignment: center;
+                                        width: 65px;
+                                    }
+                                    ActionButton {
+                                        text: "🟢 While Using";
+                                        is_active: app.cam-status == "While using app";
+                                        active_color: #00e676;
+                                        clicked => { root.set-app-sensor-perm(app.app-id, "camera", "while-using"); }
+                                    }
+                                    ActionButton {
+                                        text: "⭐ Always";
+                                        is_active: app.cam-status == "Always";
+                                        active_color: #00e5ff;
+                                        clicked => { root.set-app-sensor-perm(app.app-id, "camera", "always"); }
+                                    }
+                                    ActionButton {
+                                        text: "⛔ Deny";
+                                        is_active: app.cam-status == "Denied";
+                                        active_color: #ff5252;
+                                        clicked => { root.set-app-sensor-perm(app.app-id, "camera", "deny"); }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Security & Audit Telemetry Card
+                GlassCard {
+                    title: "SECURITY AUDIT & KERNEL BROKER STATUS";
+                    accent_color: #ffab00;
 
                     HorizontalLayout {
-                        padding-left: 14px;
-                        padding-right: 14px;
                         spacing: 12px;
                         alignment: space-between;
 
-                        // App Information
                         VerticalLayout {
-                            alignment: center;
                             spacing: 4px;
                             Text {
-                                text: app.display-name;
-                                font-size: 15px;
+                                text: root.broker-status-text;
+                                font-size: 11px;
                                 font-weight: 600;
-                                color: #ffffff;
+                                color: #8c96b5;
                             }
                             Text {
-                                text: "ID: " + app.app-id;
-                                font-size: 11px;
-                                color: #718096;
+                                text: "Zero-disk-polling inotify watcher · Multi-thread SQLite WAL architecture";
+                                font-size: 10px;
+                                color: #6c789c;
                             }
                         }
 
-                        // App Permission Toggles
-                        HorizontalLayout {
-                            alignment: center;
-                            spacing: 10px;
-
-                            // Microphone Button
-                            Rectangle {
-                                width: 125px;
-                                height: 36px;
-                                border-radius: 18px;
-                                background: app.mic-is-allowed ? #133324 : #331818;
-                                border-width: 1px;
-                                border-color: app.mic-is-allowed ? #00e676 : #ff5252;
-
-                                TouchArea {
-                                    clicked => { root.toggle-app-mic(app.app-id); }
-                                }
-
-                                Text {
-                                    text: "🎙️ " + app.mic-status;
-                                    font-size: 11px;
-                                    font-weight: 600;
-                                    color: app.mic-is-allowed ? #00e676 : #ff8585;
-                                    horizontal-alignment: center;
-                                    vertical-alignment: center;
-                                }
-                            }
-
-                            // Camera Button
-                            Rectangle {
-                                width: 125px;
-                                height: 36px;
-                                border-radius: 18px;
-                                background: app.cam-is-allowed ? #133324 : #331818;
-                                border-width: 1px;
-                                border-color: app.cam-is-allowed ? #00e676 : #ff5252;
-
-                                TouchArea {
-                                    clicked => { root.toggle-app-cam(app.app-id); }
-                                }
-
-                                Text {
-                                    text: "📷 " + app.cam-status;
-                                    font-size: 11px;
-                                    font-weight: 600;
-                                    color: app.cam-is-allowed ? #00e676 : #ff8585;
-                                    horizontal-alignment: center;
-                                    vertical-alignment: center;
-                                }
-                            }
+                        ActionButton {
+                            text: "🔄 Refresh Telemetry";
+                            btn_color: #1a2c38;
+                            text_color: #00e5ff;
+                            clicked => { root.refresh-requested(); }
                         }
                     }
                 }
             }
         }
 
-        // Bottom Bar
+        // 3. Footer Status Banner
         HorizontalLayout {
+            height: 24px;
             alignment: space-between;
+
             Text {
-                text: "🛡️ DGPL Enterprise Security · Instant SQLite In-Memory WAL Sync";
+                text: root.banner-text;
                 font-size: 11px;
                 color: #718096;
+                vertical-alignment: center;
+            }
+
+            Text {
+                text: "🛡️ DGPL Enterprise Protection";
+                font-size: 10px;
+                color: #4a5568;
                 vertical-alignment: center;
             }
         }
