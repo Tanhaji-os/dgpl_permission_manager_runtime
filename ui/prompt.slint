@@ -1,0 +1,272 @@
+import { Button } from "std-widgets.slint";
+
+export component PermissionPromptWindow inherits Window {
+    title: "DGPL Privacy & Permission Guard";
+    width: 440px;
+    height: 420px;
+    background: #10141d;
+    always-on-top: true;
+    no-frame: false;
+
+    in property <string> app-id: "com.brave.Browser";
+    in property <string> app-name: "Brave Browser";
+    in property <string> binary-name: "brave";
+    in property <string> sensor-name: "Microphone";
+    in property <string> sensor-icon: "🎙️";
+    in property <string> prompt-title: "Allow Brave Browser to record audio?";
+    in property <string> prompt-subtitle: "Brave Browser is requesting access to your Microphone.";
+    in property <string> last-used-text: "First time requesting this sensor";
+    in property <bool> is-sensor-disabled-mode: false;
+
+    callback choice-while-using();
+    callback choice-only-this-time();
+    callback choice-dont-allow();
+    callback choice-turn-on-always();
+    callback choice-turn-on-once();
+    callback choice-keep-off();
+
+    VerticalLayout {
+        padding: 24px;
+        spacing: 16px;
+        alignment: space-between;
+
+        // Header Section
+        VerticalLayout {
+            spacing: 8px;
+            alignment: center;
+
+            HorizontalLayout {
+                alignment: center;
+                Rectangle {
+                    width: 64px;
+                    height: 64px;
+                    border-radius: 32px;
+                    background: root.is-sensor-disabled-mode ? #381a1a : #172a24;
+                    border-width: 2px;
+                    border-color: root.is-sensor-disabled-mode ? #ff5252 : #00e676;
+
+                    Text {
+                        text: root.sensor-icon;
+                        font-size: 32px;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
+                }
+            }
+
+            Text {
+                text: root.prompt-title;
+                font-size: 18px;
+                font-weight: 700;
+                color: #ffffff;
+                horizontal-alignment: center;
+                wrap: word-wrap;
+            }
+
+            Text {
+                text: root.prompt-subtitle;
+                font-size: 13px;
+                color: #a0aec0;
+                horizontal-alignment: center;
+                wrap: word-wrap;
+            }
+
+            HorizontalLayout {
+                alignment: center;
+                Rectangle {
+                    height: 22px;
+                    border-radius: 6px;
+                    background: #1a2234;
+                    border-width: 1px;
+                    border-color: #2d3748;
+
+                    HorizontalLayout {
+                        padding-left: 8px;
+                        padding-right: 8px;
+                        alignment: center;
+                        Text {
+                            text: "App ID: " + root.app-id;
+                            font-size: 11px;
+                            color: #63b3ed;
+                            vertical-alignment: center;
+                        }
+                    }
+                }
+            }
+
+            if root.last-used-text != "" : HorizontalLayout {
+                alignment: center;
+                Rectangle {
+                    height: 20px;
+                    border-radius: 4px;
+                    background: #171c26;
+
+                    HorizontalLayout {
+                        padding-left: 8px;
+                        padding-right: 8px;
+                        alignment: center;
+                        Text {
+                            text: "🕒 " + root.last-used-text;
+                            font-size: 11px;
+                            color: #a0aec0;
+                            vertical-alignment: center;
+                        }
+                    }
+                }
+            }
+        }
+
+        // Action Buttons Section
+        if !root.is-sensor-disabled-mode : VerticalLayout {
+            spacing: 10px;
+
+            // Option 1: While using the app (Emerald Green)
+            Rectangle {
+                height: 46px;
+                border-radius: 23px;
+                background: btn1-touch.pressed ? #00b35c : (btn1-touch.has-hover ? #00e676 : #133829);
+                border-width: 1px;
+                border-color: #00e676;
+
+                btn1-touch := TouchArea {
+                    clicked => { root.choice-while-using(); }
+                }
+
+                Text {
+                    text: "While using the app";
+                    font-size: 14px;
+                    font-weight: 600;
+                    color: btn1-touch.has-hover ? #000000 : #00e676;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+            }
+
+            // Option 2: Only this time (Amber Gold)
+            Rectangle {
+                height: 46px;
+                border-radius: 23px;
+                background: btn2-touch.pressed ? #cc8800 : (btn2-touch.has-hover ? #ffab00 : #382c14);
+                border-width: 1px;
+                border-color: #ffab00;
+
+                btn2-touch := TouchArea {
+                    clicked => { root.choice-only-this-time(); }
+                }
+
+                Text {
+                    text: "Only this time";
+                    font-size: 14px;
+                    font-weight: 600;
+                    color: btn2-touch.has-hover ? #000000 : #ffab00;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+            }
+
+            // Option 3: Don't allow (Crimson Red / Dim outline)
+            Rectangle {
+                height: 46px;
+                border-radius: 23px;
+                background: btn3-touch.pressed ? #401818 : (btn3-touch.has-hover ? #2e1818 : #1b202e);
+                border-width: 1px;
+                border-color: #4a5568;
+
+                btn3-touch := TouchArea {
+                    clicked => { root.choice-dont-allow(); }
+                }
+
+                Text {
+                    text: "Don't allow";
+                    font-size: 14px;
+                    font-weight: 500;
+                    color: #e2e8f0;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+            }
+        }
+
+        // Sensor Disabled Mode (Level 1 Enable Prompt)
+        if root.is-sensor-disabled-mode : VerticalLayout {
+            spacing: 10px;
+
+            // Turn On (Always)
+            Rectangle {
+                height: 46px;
+                border-radius: 23px;
+                background: s-btn1-touch.has-hover ? #00e676 : #133829;
+                border-width: 1px;
+                border-color: #00e676;
+
+                s-btn1-touch := TouchArea {
+                    clicked => { root.choice-turn-on-always(); }
+                }
+
+                Text {
+                    text: "Turn On " + root.sensor-name;
+                    font-size: 14px;
+                    font-weight: 600;
+                    color: s-btn1-touch.has-hover ? #000000 : #00e676;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+            }
+
+            // Turn On (Only this session)
+            Rectangle {
+                height: 46px;
+                border-radius: 23px;
+                background: s-btn2-touch.has-hover ? #ffab00 : #382c14;
+                border-width: 1px;
+                border-color: #ffab00;
+
+                s-btn2-touch := TouchArea {
+                    clicked => { root.choice-turn-on-once(); }
+                }
+
+                Text {
+                    text: "Turn On for this session only";
+                    font-size: 14px;
+                    font-weight: 600;
+                    color: s-btn2-touch.has-hover ? #000000 : #ffab00;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+            }
+
+            // Keep Off
+            Rectangle {
+                height: 46px;
+                border-radius: 23px;
+                background: s-btn3-touch.has-hover ? #381a1a : #1b202e;
+                border-width: 1px;
+                border-color: #ff5252;
+
+                s-btn3-touch := TouchArea {
+                    clicked => { root.choice-keep-off(); }
+                }
+
+                Text {
+                    text: "Keep " + root.sensor-name + " turned off";
+                    font-size: 14px;
+                    font-weight: 500;
+                    color: #ff8585;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+            }
+        }
+
+        // Footer Branding
+        HorizontalLayout {
+            alignment: center;
+            Text {
+                text: "🛡️ DGPL Android Privacy Shield · Pure In-Hardware Protection";
+                font-size: 10px;
+                color: #718096;
+            }
+        }
+    }
+}
+

@@ -1,0 +1,16 @@
+[Unit]
+Description=DGPL Permission Manager KDE StatusNotifier Privacy Tray Applet
+Documentation=https://github.com/durbhasigurukulam/dgpl_permission_manager
+After=graphical-session.target
+PartOf=graphical-session.target
+
+[Service]
+Type=simple
+ExecStart=/usr/local/bin/dgpl-perm tray
+Restart=on-failure
+RestartSec=5s
+Environment=RUST_BACKTRACE=1
+
+[Install]
+WantedBy=graphical-session.target
+

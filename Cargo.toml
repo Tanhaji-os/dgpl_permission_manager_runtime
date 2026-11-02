@@ -1,0 +1,30 @@
+[package]
+name = "dgpl-permission-manager-runtime"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Desktop runtime daemons, CLI manager, KDE tray indicator, and Slint liquid-glass UI for DGPL Permission Manager"
+
+[[bin]]
+name = "dgpl-perm"
+path = "src/main.rs"
+
+[dependencies]
+dgpl-permission-manager-core = { path = "../dgpl_permission_manager_core" }
+serde = { workspace = true }
+serde_json = { workspace = true }
+chrono = { workspace = true }
+tokio = { workspace = true }
+zbus = { workspace = true }
+libc = { workspace = true }
+nix = { workspace = true }
+ctrlc = { workspace = true }
+uuid = { workspace = true }
+ksni = { workspace = true }
+slint = { workspace = true }
+
+[build-dependencies]
+slint-build = { workspace = true }
+

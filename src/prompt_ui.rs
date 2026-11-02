@@ -1,0 +1,112 @@
+slint::include_modules!();
+
+use std::sync::{Arc, Mutex};
+use dgpl_permission_manager_core::types::{AppIdentity, SensorType};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum UserPromptChoice {
+    WhileUsingApp,
+    OnlyThisTime,
+    DontAllow,
+    TurnOnAlways,
+    TurnOnOnce,
+    KeepOff,
+    Dismissed,
+}
+
+pub struct PromptDialog;
+
+impl PromptDialog {
+    pub fn show_app_permission_prompt(
+        app: &AppIdentity,
+        sensor: SensorType,
+        last_used_text: &str,
+    ) -> UserPromptChoice {
+        let choice = Arc::new(Mutex::new(UserPromptChoice::Dismissed));
+        let window = PermissionPromptWindow::new().unwrap();
+
+        window.set_app_id(app.app_id.clone().into());
+        window.set_app_name(app.display_name.clone().into());
+        window.set_binary_name(app.binary_name.clone().into());
+        window.set_sensor_name(sensor.to_string().into());
+        window.set_sensor_icon(sensor.icon().into());
+        window.set_prompt_title(format!("Allow {} to use your {}?", app.display_name, sensor).into());
+        window.set_prompt_subtitle(format!("{} is requesting real-time {} hardware access.", app.display_name, sensor).into());
+        window.set_last_used_text(last_used_text.into());
+        window.set_is_sensor_disabled_mode(false);
+
+        let c1 = choice.clone();
+        let w1 = window.as_weak();
+        window.on_choice_while_using(move || {
+            *c1.lock().unwrap() = UserPromptChoice::WhileUsingApp;
+            if let Some(w) = w1.upgrade() { let _ = w.hide(); }
+        });
+
+        let c2 = choice.clone();
+        let w2 = window.as_weak();
+        window.on_choice_only_this_time(move || {
+            *c2.lock().unwrap() = UserPromptChoice::OnlyThisTime;
+            if let Some(w) = w2.upgrade() { let _ = w.hide(); }
+        });
+
+        let c3 = choice.clone();
+        let w3 = window.as_weak();
+        window.on_choice_dont_allow(move || {
+            *c3.lock().unwrap() = UserPromptChoice::DontAllow;
+            if let Some(w) = w3.upgrade() { let _ = w.hide(); }
+        });
+
+        let _ = window.show();
+        let _ = slint::run_event_loop();
+
+        let res = *choice.lock().unwrap();
+        res
+    }
+
+    pub fn show_sensor_disabled_prompt(
+        app: &AppIdentity,
+        sensor: SensorType,
+        last_used_text: &str,
+    ) -> UserPromptChoice {
+        let choice = Arc::new(Mutex::new(UserPromptChoice::Dismissed));
+        let window = PermissionPromptWindow::new().unwrap();
+
+        window.set_app_id(app.app_id.clone().into());
+        window.set_app_name(app.display_name.clone().into());
+        window.set_binary_name(app.binary_name.clone().into());
+        window.set_sensor_name(sensor.to_string().into());
+        window.set_sensor_icon(sensor.icon().into());
+        window.set_prompt_title(format!("{} is turned off", sensor).into());
+        window.set_prompt_subtitle(format!("{} wants to use your {}. To use this feature, turn on {} access.", app.display_name, sensor, sensor).into());
+        window.set_last_used_text(last_used_text.into());
+        window.set_is_sensor_disabled_mode(true);
+
+        let c1 = choice.clone();
+        let w1 = window.as_weak();
+        window.on_choice_turn_on_always(move || {
+            *c1.lock().unwrap() = UserPromptChoice::TurnOnAlways;
+            if let Some(w) = w1.upgrade() { let _ = w.hide(); }
+        });
+
+        let c2 = choice.clone();
+        let w2 = window.as_weak();
+        window.on_choice_turn_on_once(move || {
+            *c2.lock().unwrap() = UserPromptChoice::TurnOnOnce;
+            if let Some(w) = w2.upgrade() { let _ = w.hide(); }
+        });
+
+        let c3 = choice.clone();
+        let w3 = window.as_weak();
+        window.on_choice_keep_off(move || {
+            *c3.lock().unwrap() = UserPromptChoice::KeepOff;
+            if let Some(w) = w3.upgrade() { let _ = w.hide(); }
+        });
+
+        let _ = window.show();
+        let _ = slint::run_event_loop();
+
+        let res = *choice.lock().unwrap();
+        res
+    }
+}
+

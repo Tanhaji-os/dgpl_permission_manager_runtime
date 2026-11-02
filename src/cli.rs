@@ -1,0 +1,388 @@
+use std::env;
+use ksni::blocking::TrayMethods;
+use dgpl_permission_manager_core::types::{AppIdentity, PermissionState, SensorStatus, SensorType};
+use dgpl_permission_manager_core::PermissionEngine;
+use crate::daemon::PermissionDaemon;
+use crate::prompt_ui::PromptDialog;
+use crate::tray::PrivacyTray;
+
+pub struct CliHandler;
+
+impl CliHandler {
+    pub fn run() {
+        let args: Vec<String> = env::args().collect();
+        if args.len() < 2 {
+            Self::print_help();
+            return;
+        }
+
+        let cmd = args[1].to_lowercase();
+        match cmd.as_str() {
+            "status" => Self::cmd_status(),
+            "sensor" => Self::cmd_sensor(&args[2..]),
+            "list" | "apps" => Self::cmd_list(),
+            "history" | "timeline" => Self::cmd_history(&args[2..]),
+            "grant" => Self::cmd_grant(&args[2..]),
+            "revoke" => Self::cmd_revoke(&args[2..]),
+            "audit" => Self::cmd_audit(),
+            "prompt" | "test-prompt" => Self::cmd_test_prompt(&args[2..]),
+            "daemon" | "service" => {
+                let engine = PermissionEngine::new();
+                let tray = PrivacyTray::new(engine);
+                tray.start_monitor_thread();
+                if let Ok(_handle) = tray.spawn() {
+                    println!("🛡️ DGPL Privacy Tray attached to system tray with live Green Privacy Dot.");
+                } else {
+                    eprintln!("⚠️ Notice: StatusNotifierItem tray host not found, proceeding with headless daemon.");
+                }
+                let daemon = PermissionDaemon::new();
+                daemon.run();
+            }
+            "tray" => {
+                let engine = PermissionEngine::new();
+                let tray = PrivacyTray::new(engine);
+                tray.start_monitor_thread();
+                println!("🛡️ DGPL Privacy Tray active with live Green Privacy Dot.");
+                let _handle = tray.spawn().expect("Failed to spawn StatusNotifierItem tray");
+                loop {
+                    std::thread::park();
+                }
+            }
+            "-h" | "--help" | "help" => Self::print_help(),
+            _ => {
+                eprintln!("Unknown command: '{}'", cmd);
+                Self::print_help();
+            }
+        }
+    }
+
+    fn print_help() {
+        println!("🛡️ DGPL PERMISSION MANAGER — Android-Style Runtime Permissions for Linux");
+        println!("Usage: dgpl-perm <command> [options]\n");
+        println!("COMMANDS:");
+        println!("  status                                Show live sensor states, session overrides, privacy dot, & active streams");
+        println!("  sensor <name> <on|off|toggle> [--session|--this-time] Toggle hardware sensor killswitches (camera/mic/location)");
+        println!("  list | apps                           List all apps, permissions, and last-used access history");
+        println!("  history | timeline [limit]            Show Android Privacy Dashboard chronological sensor usage timeline");
+        println!("  grant <app_id> <sensor> <mode>        Grant permission (mode: always, while-using, one-time)");
+        println!("  revoke <app_id> <sensor>              Revoke an app's sensor permission");
+        println!("  audit                                 View raw security access audit log");
+        println!("  daemon                                Run background stream broker & permission monitor");
+        println!("  tray                                  Run KDE StatusNotifierItem tray with live Green Privacy Dot");
+        println!("  test-prompt <app_id> <sensor>         Test launch Android-style Slint liquid-glass prompt");
+    }
+
+    fn cmd_status() {
+        let engine = PermissionEngine::new();
+        let ledger = engine.ledger.lock().unwrap();
+        let now = chrono::Local::now().timestamp();
+
+        println!("════════════════════════════════════════════════════════════════");
+        println!("🛡️ DGPL PERMISSION MANAGER: SENSOR & PRIVACY STATUS");
+        println!("════════════════════════════════════════════════════════════════");
+
+        let sensors = [
+            SensorType::Camera,
+            SensorType::Microphone,
+            SensorType::Location,
+            SensorType::ScreenCast,
+        ];
+
+        println!("⚡ LEVEL 1: HARDWARE SENSOR KILLSWITCHES:");
+        for s in &sensors {
+            let (status, is_override) = ledger.get_sensor_status_details(*s);
+            let icon = s.icon();
+            let override_badge = if is_override {
+                " \x1b[33m[TEMPORARY: OVERRIDDEN THIS TIME]\x1b[0m"
+            } else {
+                ""
+            };
+            let status_str = if status.is_enabled() {
+                format!("\x1b[32m[ ENABLED / AVAILABLE ]\x1b[0m{}", override_badge)
+            } else {
+                format!("\x1b[31m[ DISABLED / KILLSWITCHED ]\x1b[0m{}", override_badge)
+            };
+            println!("  {} {:<12} : {}", icon, s.to_string(), status_str);
+        }
+
+        println!("\n🟢 ANDROID PRIVACY INDICATOR:");
+        let (dot_active, streams) = engine.get_privacy_dot_active();
+        if dot_active {
+            println!("  Status: \x1b[32m● ACTIVE GREEN DOT (Sensors currently streaming!)\x1b[0m");
+            for stream in &streams {
+                println!("    → Node {}: {} (PID: {}) using {}", stream.node_id, stream.app_name, stream.pid, stream.sensor);
+            }
+        } else {
+            println!("  Status: ⚪ Idle (Zero sensors active, hardware quiet)");
+        }
+
+        println!("\n🕒 RECENT PRIVACY ACCESS HISTORY:");
+        let history = ledger.list_usage_history(5);
+        if history.is_empty() {
+            println!("  (No recent sensor stream sessions recorded)");
+        } else {
+            for rec in &history {
+                let status_icon = if rec.active { "🟢 Streaming" } else { "⏹️ Closed" };
+                println!("  [{}] {} {:<10} | App ID: {:<22} | Duration: {:<6} | Mode: {} ({})",
+                    rec.started_at_ist,
+                    rec.sensor.icon(),
+                    rec.sensor.to_string(),
+                    rec.app_id,
+                    rec.formatted_duration(now),
+                    rec.permission_mode,
+                    status_icon,
+                );
+            }
+        }
+
+        println!("════════════════════════════════════════════════════════════════");
+    }
+
+    fn cmd_sensor(args: &[String]) {
+        if args.is_empty() {
+            eprintln!("Usage: dgpl-perm sensor <camera|mic|location|screen> <on|off|toggle|clear-override> [--session|--this-time]");
+            return;
+        }
+
+        let sensor_opt = SensorType::from_str_loose(&args[0]);
+        if sensor_opt.is_none() {
+            eprintln!("Unknown sensor: '{}'. Supported: camera, mic, location, screen", args[0]);
+            return;
+        }
+        let sensor = sensor_opt.unwrap();
+
+        let action = if args.len() > 1 { args[1].to_lowercase() } else { "toggle".to_string() };
+        let is_session_override = args.iter().any(|a| a == "--session" || a == "--this-time" || a == "-s");
+
+        let engine = PermissionEngine::new();
+
+        match action.as_str() {
+            "on" | "enable" => {
+                if is_session_override {
+                    let _ = engine.set_sensor_hardware_this_time(sensor, SensorStatus::Enabled);
+                    println!("✅ Sensor {} is now ENABLED [THIS TIME ONLY (Session)].", sensor);
+                } else {
+                    let _ = engine.set_sensor_hardware(sensor, SensorStatus::Enabled);
+                    println!("✅ Sensor {} is now ENABLED (Permanent).", sensor);
+                }
+            }
+            "off" | "disable" => {
+                if is_session_override {
+                    let _ = engine.set_sensor_hardware_this_time(sensor, SensorStatus::Disabled);
+                    println!("🛑 Sensor {} is now DISABLED [THIS TIME ONLY (Session Killswitch)].", sensor);
+                } else {
+                    let _ = engine.set_sensor_hardware(sensor, SensorStatus::Disabled);
+                    println!("🛑 Sensor {} is now DISABLED (Permanent Hardware Killswitch).", sensor);
+                }
+            }
+            "clear-override" | "reset" => {
+                let mut ledger = engine.ledger.lock().unwrap();
+                ledger.clear_session_sensor_override(sensor);
+                let _ = ledger.save();
+                println!("🔄 Cleared session override for {}. Reverted to permanent state.", sensor);
+            }
+            "toggle" => {
+                if is_session_override {
+                    let current = engine.get_sensor_hardware(sensor);
+                    let new_st = if current.is_enabled() { SensorStatus::Disabled } else { SensorStatus::Enabled };
+                    let _ = engine.set_sensor_hardware_this_time(sensor, new_st);
+                    println!("🔄 Sensor {} toggled to: {:?} [THIS TIME ONLY (Session)]", sensor, new_st);
+                } else {
+                    match engine.toggle_sensor_hardware(sensor) {
+                        Ok(new_st) => println!("🔄 Sensor {} toggled to: {:?}", sensor, new_st),
+                        Err(e) => eprintln!("Failed to toggle sensor: {}", e),
+                    }
+                }
+            }
+            _ => eprintln!("Unknown action '{}'. Use on, off, toggle, or clear-override", action),
+        }
+    }
+
+    fn cmd_list() {
+        let engine = PermissionEngine::new();
+        let ledger = engine.ledger.lock().unwrap();
+        let apps = ledger.list_apps();
+        let now = chrono::Local::now().timestamp();
+
+        println!("════════════════════════════════════════════════════════════════");
+        println!("📱 DGPL REGISTERED APPS & RUNTIME PERMISSIONS (LEVEL 2)");
+        println!("════════════════════════════════════════════════════════════════");
+
+        if apps.is_empty() {
+            println!("(No application permissions recorded yet. Prompts will appear on first use)");
+        }
+
+        for (app_key, rec) in apps {
+            println!("\n📦 App ID: \x1b[33m{}\x1b[0m", rec.app_id);
+            println!("   Display Name: {}", rec.display_name);
+            let binary_name = std::path::Path::new(&rec.exe_path)
+                .file_name()
+                .map(|f| f.to_string_lossy().to_string())
+                .unwrap_or_else(|| rec.display_name.clone());
+            println!("   Binary: {}", binary_name);
+            println!("   Path: {}", rec.exe_path);
+            println!("   Ledger Key: {}", app_key);
+            println!("   Last Updated: {}", rec.updated_at_ist);
+
+            for (sensor, state) in &rec.permissions {
+                let badge = state.status_badge(now);
+                let last_used_str = if let Some(meta) = rec.last_used.get(sensor) {
+                    format!("🕒 Last accessed: {} (Total: {} times, {}s)",
+                        meta.relative_time_string(now),
+                        meta.total_access_count,
+                        meta.total_duration_seconds,
+                    )
+                } else {
+                    "🕒 Last accessed: Never used".to_string()
+                };
+
+                println!("     {} {:<12} -> \x1b[36m{}\x1b[0m | {}", sensor.icon(), sensor.to_string(), badge, last_used_str);
+            }
+        }
+        println!("════════════════════════════════════════════════════════════════");
+    }
+
+    fn cmd_history(args: &[String]) {
+        let limit: usize = args.get(0).and_then(|s| s.parse().ok()).unwrap_or(30);
+        let engine = PermissionEngine::new();
+        let ledger = engine.ledger.lock().unwrap();
+        let history = ledger.list_usage_history(limit);
+        let now = chrono::Local::now().timestamp();
+
+        println!("════════════════════════════════════════════════════════════════");
+        println!("🛡️ DGPL PRIVACY DASHBOARD: SENSOR ACCESS TIMELINE (Last {} events)", limit);
+        println!("════════════════════════════════════════════════════════════════");
+
+        if history.is_empty() {
+            println!("(No sensor streaming sessions recorded yet)");
+        } else {
+            for rec in &history {
+                let status_icon = if rec.active {
+                    "\x1b[32m● STREAMING\x1b[0m"
+                } else {
+                    "\x1b[90m⏹ CLOSED\x1b[0m"
+                };
+                let dur = rec.formatted_duration(now);
+                let app_display = format!("{:<24}", rec.app_id);
+
+                println!("[{}] {} {:<10} | App ID: {} | Duration: {:<7} | Mode: {:<18} | {}",
+                    rec.started_at_ist,
+                    rec.sensor.icon(),
+                    rec.sensor.to_string(),
+                    app_display,
+                    dur,
+                    rec.permission_mode,
+                    status_icon,
+                );
+            }
+        }
+        println!("════════════════════════════════════════════════════════════════");
+    }
+
+    fn cmd_grant(args: &[String]) {
+        if args.len() < 3 {
+            eprintln!("Usage: dgpl-perm grant <app_id|binary> <sensor> <always|while-using|one-time>");
+            return;
+        }
+
+        let query = &args[0];
+        let sensor = match SensorType::from_str_loose(&args[1]) {
+            Some(s) => s,
+            None => {
+                eprintln!("Unknown sensor: {}", args[1]);
+                return;
+            }
+        };
+
+        let mode = args[2].to_lowercase();
+        let engine = PermissionEngine::new();
+
+        let app = AppIdentity::from_query(query);
+
+        let state = match mode.as_str() {
+            "always" => PermissionState::AllowAlways,
+            "while-using" => PermissionState::WhileUsingApp,
+            "one-time" => {
+                let now = chrono::Local::now().timestamp();
+                PermissionState::OneTime {
+                    token: uuid::Uuid::new_v4().to_string(),
+                    granted_at: now,
+                    expires_at: now + 3600,
+                }
+            }
+            _ => {
+                eprintln!("Unknown mode '{}'. Use: always, while-using, one-time", mode);
+                return;
+            }
+        };
+
+        let mut ledger = engine.ledger.lock().unwrap();
+        ledger.grant_permission(&app, sensor, state).unwrap();
+        println!("✅ Granted {} permission to App ID [\x1b[33m{}\x1b[0m] ({}) for {}.", mode, app.app_id, app.display_name, sensor);
+    }
+
+    fn cmd_revoke(args: &[String]) {
+        if args.len() < 2 {
+            eprintln!("Usage: dgpl-perm revoke <app_id|binary> <sensor>");
+            return;
+        }
+
+        let query = &args[0];
+        let sensor = match SensorType::from_str_loose(&args[1]) {
+            Some(s) => s,
+            None => {
+                eprintln!("Unknown sensor: {}", args[1]);
+                return;
+            }
+        };
+
+        let engine = PermissionEngine::new();
+        let mut ledger = engine.ledger.lock().unwrap();
+        match ledger.revoke_permission(query, sensor) {
+            Ok(true) => println!("✅ Revoked {} permission from [{}].", sensor, query),
+            Ok(false) => println!("⚠️ No active permission found for {} on [{}].", sensor, query),
+            Err(e) => eprintln!("Error: {}", e),
+        }
+    }
+
+    fn cmd_audit() {
+        let engine = PermissionEngine::new();
+        let ledger = engine.ledger.lock().unwrap();
+        let audit = ledger.list_audit_log();
+
+        println!("════════════════════════════════════════════════════════════════");
+        println!("📋 DGPL PRIVACY ACCESS AUDIT TIMELINE");
+        println!("════════════════════════════════════════════════════════════════");
+        for entry in audit.iter().rev().take(30) {
+            println!("[{}] {} {:<10} | App ID: {:<24} ({}) | Action: {}",
+                entry.timestamp_ist, entry.sensor.icon(), entry.sensor.to_string(), entry.app_id, entry.app_name, entry.action);
+        }
+        println!("════════════════════════════════════════════════════════════════");
+    }
+
+    fn cmd_test_prompt(args: &[String]) {
+        let app_query = args.get(0).cloned().unwrap_or_else(|| "brave".to_string());
+        let sensor_str = args.get(1).cloned().unwrap_or_else(|| "mic".to_string());
+        let is_disabled_mode = args.get(2).map(|s| s == "disabled" || s == "true").unwrap_or(false);
+
+        let sensor = SensorType::from_str_loose(&sensor_str).unwrap_or(SensorType::Microphone);
+        let mut app = AppIdentity::from_query(&app_query);
+        app.pid = std::process::id();
+
+        let engine = PermissionEngine::new();
+        let last_used_text = if let Some(meta) = engine.get_app_last_used(&app.app_id, sensor) {
+            format!("Last accessed: {}", meta.relative_time_string(chrono::Local::now().timestamp()))
+        } else {
+            "Last accessed: 2m ago (Demo)".to_string()
+        };
+
+        println!("🚀 Launching test Android-style Slint Liquid-Glass Prompt for App ID: {}...", app.app_id);
+        let choice = if is_disabled_mode {
+            PromptDialog::show_sensor_disabled_prompt(&app, sensor, &last_used_text)
+        } else {
+            PromptDialog::show_app_permission_prompt(&app, sensor, &last_used_text)
+        };
+
+        println!("🎯 User selection: {:?}", choice);
+    }
+}
