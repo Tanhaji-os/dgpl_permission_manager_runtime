@@ -6,12 +6,16 @@ export struct AppPermissionItem {
     binary-name: string,
     exe-path: string,
     last-accessed: string,
-    mic-status: string,
-    cam-status: string,
-    loc-status: string,
-    screen-status: string,
-    mic-is-allowed: bool,
-    cam-is-allowed: bool,
+    mic-status-text: string,
+    cam-status-text: string,
+    mic-is-while-using: bool,
+    mic-is-always: bool,
+    mic-is-ask-everytime: bool,
+    mic-is-denied: bool,
+    cam-is-while-using: bool,
+    cam-is-always: bool,
+    cam-is-ask-everytime: bool,
+    cam-is-denied: bool,
     is-streaming: bool,
 }
 
@@ -55,23 +59,24 @@ component GlassCard inherits Rectangle {
 
 component ActionButton inherits Rectangle {
     in property <string> text: "";
-    in property <color> btn_color: #1e2336;
-    in property <color> text_color: #ffffff;
+    in property <color> btn_color: #161b2a;
+    in property <color> text_color: #8c96b5;
     in property <bool> is_active: false;
     in property <color> active_color: #00e676;
     in property <bool> is_current_hw: false;
     in property <color> current_hw_color: #ffab00;
     callback clicked();
 
-    background: root.is_active ? root.active_color.transparentize(85%) :
-                (root.is_current_hw ? root.current_hw_color.transparentize(85%) :
-                (touch.has-hover ? #2a314d : root.btn_color));
+    background: root.is_active ? root.active_color.transparentize(75%) :
+                (root.is_current_hw ? root.current_hw_color.transparentize(75%) :
+                (touch.has-hover ? #252e47 : root.btn_color));
     border-radius: 8px;
-    border-width: 1px;
+    border-width: (root.is_active || root.is_current_hw) ? 1.5px : 1px;
     border-color: root.is_active ? root.active_color :
                  (root.is_current_hw ? root.current_hw_color :
-                 (touch.has-hover ? #3d476e : #2b3350));
-    height: 32px;
+                 (touch.has-hover ? #3e4b70 : #28324a));
+    height: 30px;
+    min-width: 65px;
     animate background { duration: 120ms; }
     animate border-color { duration: 120ms; }
 
@@ -79,15 +84,20 @@ component ActionButton inherits Rectangle {
         clicked => { root.clicked(); }
     }
 
-    Text {
-        text: root.text;
-        font-size: 11px;
-        font-weight: (root.is_active || root.is_current_hw) ? 700 : 600;
-        color: root.is_active ? root.active_color :
-               (root.is_current_hw ? root.current_hw_color :
-               (touch.has-hover ? #ffffff : root.text_color));
-        horizontal-alignment: center;
-        vertical-alignment: center;
+    HorizontalLayout {
+        padding-left: 8px;
+        padding-right: 8px;
+        alignment: center;
+        Text {
+            text: root.text;
+            font-size: 11px;
+            font-weight: (root.is_active || root.is_current_hw) ? 800 : 500;
+            color: root.is_active ? root.active_color :
+                   (root.is_current_hw ? root.current_hw_color :
+                   (touch.has-hover ? #ffffff : root.text_color));
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
     }
 }
 
@@ -588,16 +598,40 @@ export component PermissionManagerWindow inherits Window {
                                 font-weight: 700;
                                 color: #8c96b5;
                                 vertical-alignment: center;
-                                width: 85px;
+                                width: 80px;
                             }
+
+                            // Current Status Badge
+                            Rectangle {
+                                height: 24px;
+                                border-radius: 6px;
+                                background: root.mic-enabled ? #122b1f : #381a1a;
+                                border-width: 1px;
+                                border-color: root.mic-enabled ? #00e676 : #ff5252;
+                                y: (parent.height - self.height) / 2;
+                                HorizontalLayout {
+                                    padding-left: 8px; padding-right: 8px;
+                                    alignment: center;
+                                    Text {
+                                        text: root.mic-enabled ? "🟢 Active (Available)" : "🔴 Hardware Muted (0W)";
+                                        font-size: 10px;
+                                        font-weight: 700;
+                                        color: root.mic-enabled ? #00e676 : #ff5252;
+                                        vertical-alignment: center;
+                                    }
+                                }
+                            }
+
+                            Rectangle { } // Spacer
+
                             ActionButton {
-                                text: root.mic-enabled ? "🟢 Enabled (Live)" : "🟢 Enable Active";
+                                text: root.mic-enabled ? "🟢 Enabled (Live)" : "Enable";
                                 is_active: root.mic-enabled;
                                 active_color: #00e676;
                                 clicked => { root.toggle-hardware-sensor("mic"); }
                             }
                             ActionButton {
-                                text: !root.mic-enabled ? "🔴 Muted (0.0W)" : "🔴 Mute (0.0W)";
+                                text: !root.mic-enabled ? "🔴 Muted (0W) (Live)" : "Mute (0W)";
                                 is_active: !root.mic-enabled;
                                 active_color: #ff5252;
                                 clicked => { root.toggle-hardware-sensor("mic"); }
@@ -613,16 +647,40 @@ export component PermissionManagerWindow inherits Window {
                                 font-weight: 700;
                                 color: #8c96b5;
                                 vertical-alignment: center;
-                                width: 85px;
+                                width: 80px;
                             }
+
+                            // Current Status Badge
+                            Rectangle {
+                                height: 24px;
+                                border-radius: 6px;
+                                background: root.cam-enabled ? #122b1f : #381a1a;
+                                border-width: 1px;
+                                border-color: root.cam-enabled ? #00e676 : #ff5252;
+                                y: (parent.height - self.height) / 2;
+                                HorizontalLayout {
+                                    padding-left: 8px; padding-right: 8px;
+                                    alignment: center;
+                                    Text {
+                                        text: root.cam-enabled ? "🟢 Active (Available)" : "🛡️ Hard Killed (0W)";
+                                        font-size: 10px;
+                                        font-weight: 700;
+                                        color: root.cam-enabled ? #00e676 : #ff5252;
+                                        vertical-alignment: center;
+                                    }
+                                }
+                            }
+
+                            Rectangle { } // Spacer
+
                             ActionButton {
-                                text: root.cam-enabled ? "🟢 Enabled (Live)" : "🟢 Enable Active";
+                                text: root.cam-enabled ? "🟢 Enabled (Live)" : "Enable";
                                 is_active: root.cam-enabled;
                                 active_color: #00e676;
                                 clicked => { root.toggle-hardware-sensor("camera"); }
                             }
                             ActionButton {
-                                text: !root.cam-enabled ? "🛡️ Hard Kill (0W)" : "🛡️ Hard Kill (0W)";
+                                text: !root.cam-enabled ? "🛡️ Hard Kill (0W) (Live)" : "Hard Kill (0W)";
                                 is_active: !root.cam-enabled;
                                 active_color: #ff5252;
                                 clicked => { root.toggle-hardware-sensor("camera"); }
@@ -638,16 +696,40 @@ export component PermissionManagerWindow inherits Window {
                                 font-weight: 700;
                                 color: #8c96b5;
                                 vertical-alignment: center;
-                                width: 85px;
+                                width: 80px;
                             }
+
+                            // Current Status Badge
+                            Rectangle {
+                                height: 24px;
+                                border-radius: 6px;
+                                background: root.loc-enabled ? #122b1f : #381a1a;
+                                border-width: 1px;
+                                border-color: root.loc-enabled ? #00e676 : #ff5252;
+                                y: (parent.height - self.height) / 2;
+                                HorizontalLayout {
+                                    padding-left: 8px; padding-right: 8px;
+                                    alignment: center;
+                                    Text {
+                                        text: root.loc-enabled ? "🌐 Allowed (Active)" : "🛑 Blocked (Off)";
+                                        font-size: 10px;
+                                        font-weight: 700;
+                                        color: root.loc-enabled ? #00e676 : #ff5252;
+                                        vertical-alignment: center;
+                                    }
+                                }
+                            }
+
+                            Rectangle { } // Spacer
+
                             ActionButton {
-                                text: root.loc-enabled ? "🌐 Allowed (Live)" : "🌐 Allow Active";
+                                text: root.loc-enabled ? "🌐 Allowed (Live)" : "Allow";
                                 is_active: root.loc-enabled;
                                 active_color: #00e676;
                                 clicked => { root.toggle-hardware-sensor("location"); }
                             }
                             ActionButton {
-                                text: !root.loc-enabled ? "🛑 Blocked (0.0W)" : "🛑 Block (0.0W)";
+                                text: !root.loc-enabled ? "🛑 Blocked (Live)" : "Block (0W)";
                                 is_active: !root.loc-enabled;
                                 active_color: #ff5252;
                                 clicked => { root.toggle-hardware-sensor("location"); }
@@ -663,16 +745,40 @@ export component PermissionManagerWindow inherits Window {
                                 font-weight: 700;
                                 color: #8c96b5;
                                 vertical-alignment: center;
-                                width: 85px;
+                                width: 80px;
                             }
+
+                            // Current Status Badge
+                            Rectangle {
+                                height: 24px;
+                                border-radius: 6px;
+                                background: root.screen-enabled ? #122b1f : #381a1a;
+                                border-width: 1px;
+                                border-color: root.screen-enabled ? #00e676 : #ff5252;
+                                y: (parent.height - self.height) / 2;
+                                HorizontalLayout {
+                                    padding-left: 8px; padding-right: 8px;
+                                    alignment: center;
+                                    Text {
+                                        text: root.screen-enabled ? "🖥️ Allowed (Active)" : "🛑 Blocked (Off)";
+                                        font-size: 10px;
+                                        font-weight: 700;
+                                        color: root.screen-enabled ? #00e676 : #ff5252;
+                                        vertical-alignment: center;
+                                    }
+                                }
+                            }
+
+                            Rectangle { } // Spacer
+
                             ActionButton {
-                                text: root.screen-enabled ? "🖥️ Allowed (Live)" : "🖥️ Allow Active";
+                                text: root.screen-enabled ? "🖥️ Allowed (Live)" : "Allow";
                                 is_active: root.screen-enabled;
                                 active_color: #00e676;
                                 clicked => { root.toggle-hardware-sensor("screen"); }
                             }
                             ActionButton {
-                                text: !root.screen-enabled ? "🛑 Blocked" : "🛑 Block";
+                                text: !root.screen-enabled ? "🛑 Blocked (Live)" : "Block";
                                 is_active: !root.screen-enabled;
                                 active_color: #ff5252;
                                 clicked => { root.toggle-hardware-sensor("screen"); }
@@ -784,23 +890,53 @@ export component PermissionManagerWindow inherits Window {
                                         font-weight: 700;
                                         color: #8c96b5;
                                         vertical-alignment: center;
-                                        width: 65px;
+                                        width: 60px;
                                     }
+
+                                    // Current Status Badge
+                                    Rectangle {
+                                        height: 24px;
+                                        border-radius: 6px;
+                                        background: app.mic-is-denied ? #381a1a : (app.mic-is-while-using || app.mic-is-always ? #122b1f : #2b2414);
+                                        border-width: 1px;
+                                        border-color: app.mic-is-denied ? #ff5252 : (app.mic-is-while-using || app.mic-is-always ? #00e676 : #f59e0b);
+                                        y: (parent.height - self.height) / 2;
+                                        HorizontalLayout {
+                                            padding-left: 8px; padding-right: 8px;
+                                            alignment: center;
+                                            Text {
+                                                text: "Current: " + app.mic-status-text;
+                                                font-size: 10px;
+                                                font-weight: 700;
+                                                color: app.mic-is-denied ? #ff5252 : (app.mic-is-while-using || app.mic-is-always ? #00e676 : #f59e0b);
+                                                vertical-alignment: center;
+                                            }
+                                        }
+                                    }
+
+                                    Rectangle { } // Spacer
+
                                     ActionButton {
-                                        text: "🟢 While Using";
-                                        is_active: app.mic-status == "While using app";
+                                        text: app.mic-is-while-using ? "🟢 While Using (Active)" : "While Using";
+                                        is_active: app.mic-is-while-using;
                                         active_color: #00e676;
                                         clicked => { root.set-app-sensor-perm(app.app-id, "microphone", "while-using"); }
                                     }
                                     ActionButton {
-                                        text: "⭐ Always";
-                                        is_active: app.mic-status == "Always";
+                                        text: app.mic-is-always ? "⭐ Always (Active)" : "Always";
+                                        is_active: app.mic-is-always;
                                         active_color: #00e5ff;
                                         clicked => { root.set-app-sensor-perm(app.app-id, "microphone", "always"); }
                                     }
                                     ActionButton {
-                                        text: "⛔ Deny";
-                                        is_active: app.mic-status == "Denied";
+                                        text: app.mic-is-ask-everytime ? "❓ Ask (Active)" : "Ask";
+                                        is_active: app.mic-is-ask-everytime;
+                                        active_color: #f59e0b;
+                                        clicked => { root.set-app-sensor-perm(app.app-id, "microphone", "ask"); }
+                                    }
+                                    ActionButton {
+                                        text: app.mic-is-denied ? "⛔ Denied (Active)" : "Deny";
+                                        is_active: app.mic-is-denied;
                                         active_color: #ff5252;
                                         clicked => { root.set-app-sensor-perm(app.app-id, "microphone", "deny"); }
                                     }
@@ -815,23 +951,53 @@ export component PermissionManagerWindow inherits Window {
                                         font-weight: 700;
                                         color: #8c96b5;
                                         vertical-alignment: center;
-                                        width: 65px;
+                                        width: 60px;
                                     }
+
+                                    // Current Status Badge
+                                    Rectangle {
+                                        height: 24px;
+                                        border-radius: 6px;
+                                        background: app.cam-is-denied ? #381a1a : (app.cam-is-while-using || app.cam-is-always ? #122b1f : #2b2414);
+                                        border-width: 1px;
+                                        border-color: app.cam-is-denied ? #ff5252 : (app.cam-is-while-using || app.cam-is-always ? #00e676 : #f59e0b);
+                                        y: (parent.height - self.height) / 2;
+                                        HorizontalLayout {
+                                            padding-left: 8px; padding-right: 8px;
+                                            alignment: center;
+                                            Text {
+                                                text: "Current: " + app.cam-status-text;
+                                                font-size: 10px;
+                                                font-weight: 700;
+                                                color: app.cam-is-denied ? #ff5252 : (app.cam-is-while-using || app.cam-is-always ? #00e676 : #f59e0b);
+                                                vertical-alignment: center;
+                                            }
+                                        }
+                                    }
+
+                                    Rectangle { } // Spacer
+
                                     ActionButton {
-                                        text: "🟢 While Using";
-                                        is_active: app.cam-status == "While using app";
+                                        text: app.cam-is-while-using ? "🟢 While Using (Active)" : "While Using";
+                                        is_active: app.cam-is-while-using;
                                         active_color: #00e676;
                                         clicked => { root.set-app-sensor-perm(app.app-id, "camera", "while-using"); }
                                     }
                                     ActionButton {
-                                        text: "⭐ Always";
-                                        is_active: app.cam-status == "Always";
+                                        text: app.cam-is-always ? "⭐ Always (Active)" : "Always";
+                                        is_active: app.cam-is-always;
                                         active_color: #00e5ff;
                                         clicked => { root.set-app-sensor-perm(app.app-id, "camera", "always"); }
                                     }
                                     ActionButton {
-                                        text: "⛔ Deny";
-                                        is_active: app.cam-status == "Denied";
+                                        text: app.cam-is-ask-everytime ? "❓ Ask (Active)" : "Ask";
+                                        is_active: app.cam-is-ask-everytime;
+                                        active_color: #f59e0b;
+                                        clicked => { root.set-app-sensor-perm(app.app-id, "camera", "ask"); }
+                                    }
+                                    ActionButton {
+                                        text: app.cam-is-denied ? "⛔ Denied (Active)" : "Deny";
+                                        is_active: app.cam-is-denied;
                                         active_color: #ff5252;
                                         clicked => { root.set-app-sensor-perm(app.app-id, "camera", "deny"); }
                                     }

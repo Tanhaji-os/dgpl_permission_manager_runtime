@@ -1,10 +1,15 @@
 use std::collections::HashSet;
-use std::time::Duration;
+use std::path::PathBuf;
+use std::process::Command;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use ksni::{menu::*, Icon, MenuItem, ToolTip, Tray};
 
 use dgpl_permission_manager_core::types::{ActiveStreamInfo, PermissionState, SensorStatus, SensorType};
 use dgpl_permission_manager_core::{PermissionEngine, PipeWireBroker};
 use crate::tray_icons;
+
+static LAST_GUI_LAUNCH_MS: AtomicU64 = AtomicU64::new(0);
 
 pub struct PrivacyTray {
     engine: PermissionEngine,
@@ -15,6 +20,48 @@ pub struct PrivacyTray {
 }
 
 impl PrivacyTray {
+    pub fn launch_gui() {
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_millis() as u64;
+        let last = LAST_GUI_LAUNCH_MS.load(Ordering::Relaxed);
+        if now.saturating_sub(last) < 1000 {
+            return;
+        }
+        LAST_GUI_LAUNCH_MS.store(now, Ordering::Relaxed);
+
+        let exe = std::env::current_exe()
+            .unwrap_or_else(|_| PathBuf::from("/usr/local/bin/dgpl-perm"));
+        let mut cmd = Command::new(exe);
+        cmd.arg("manage");
+
+        // Forward graphical environment
+        if let Ok(disp) = std::env::var("DISPLAY") {
+            cmd.env("DISPLAY", disp);
+        } else {
+            cmd.env("DISPLAY", ":1");
+        }
+        if let Ok(wdisp) = std::env::var("WAYLAND_DISPLAY") {
+            cmd.env("WAYLAND_DISPLAY", wdisp);
+        } else {
+            cmd.env("WAYLAND_DISPLAY", "wayland-0");
+        }
+        if let Ok(xdir) = std::env::var("XDG_RUNTIME_DIR") {
+            cmd.env("XDG_RUNTIME_DIR", xdir);
+        } else {
+            cmd.env("XDG_RUNTIME_DIR", "/run/user/1000");
+        }
+
+        match cmd.spawn() {
+            Ok(child) => {
+                println!("👑 Launched OP Permission Control Center GUI (PID {})", child.id());
+            }
+            Err(e) => {
+                eprintln!("❌ Failed to spawn GUI from tray: {}", e);
+            }
+        }
+    }
     pub fn new(engine: PermissionEngine) -> Self {
         let (active, streams) = engine.get_privacy_dot_active();
         let summary = if active {
@@ -75,6 +122,14 @@ impl PrivacyTray {
 impl Tray for PrivacyTray {
     fn id(&self) -> String {
         "dgpl-permission-manager".to_string()
+    }
+
+    fn activate(&mut self, _x: i32, _y: i32) {
+        Self::launch_gui();
+    }
+
+    fn secondary_activate(&mut self, _x: i32, _y: i32) {
+        Self::launch_gui();
     }
 
     fn title(&self) -> String {
@@ -224,6 +279,7 @@ impl Tray for PrivacyTray {
                     let aid1 = app_id.clone();
                     let aid2 = app_id.clone();
                     let aid3 = app_id.clone();
+                    let aid4 = app_id.clone();
 
                     sensor_items.push(
                         SubMenu {
@@ -252,6 +308,14 @@ impl Tray for PrivacyTray {
                                             }
                                         }
                                         println!("✅ Updated [{}] ({}) permission to AllowAlways", aid2, s);
+                                    }),
+                                    ..Default::default()
+                                }.into(),
+                                StandardItem {
+                                    label: "  ❓ Ask Every Time".to_string(),
+                                    activate: Box::new(move |this: &mut Self| {
+                                        let _ = this.engine.grant_by_app_id_or_query(&aid4, s, PermissionState::AskEveryTime);
+                                        println!("❓ Updated [{}] ({}) permission to AskEveryTime", aid4, s);
                                     }),
                                     ..Default::default()
                                 }.into(),
@@ -396,12 +460,9 @@ impl Tray for PrivacyTray {
         menu_items.push(MenuItem::Separator);
         menu_items.push(
             StandardItem {
-                label: "⚙️ Open Permission Manager Dashboard (GUI)".to_string(),
+                label: "⚙️ Open Permission Control Center (GUI)".to_string(),
                 activate: Box::new(|_| {
-                    std::process::Command::new("dgpl-perm")
-                        .arg("manage")
-                        .spawn()
-                        .ok();
+                    Self::launch_gui();
                 }),
                 ..Default::default()
             }.into()

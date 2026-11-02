@@ -38,6 +38,7 @@ impl ManagerDialog {
             if let Some(sensor) = sensor_opt {
                 let new_state = match mode_str.as_str() {
                     "always" => PermissionState::AllowAlways,
+                    "ask" | "ask-everytime" | "ask_everytime" | "askeverytime" => PermissionState::AskEveryTime,
                     "deny" | "denied" | "dont_allow" => PermissionState::Denied,
                     _ => PermissionState::WhileUsingApp,
                 };
@@ -129,40 +130,50 @@ impl ManagerDialog {
         // Apps list from SQLite WAL ledger
         let ledger = engine.ledger.lock().unwrap();
         let apps = ledger.list_apps();
-        let now = chrono::Local::now().timestamp();
 
         let mut items = Vec::new();
         for (_, rec) in apps {
             let mic_perm = rec.permissions.get(&SensorType::Microphone);
             let cam_perm = rec.permissions.get(&SensorType::Camera);
-            let loc_perm = rec.permissions.get(&SensorType::Location);
-            let screen_perm = rec.permissions.get(&SensorType::ScreenCast);
 
-            let mic_is_allowed = mic_perm.map(|p| p.is_allowed(now)).unwrap_or(false);
-            let cam_is_allowed = cam_perm.map(|p| p.is_allowed(now)).unwrap_or(false);
-
-            let mic_status = if let Some(p) = mic_perm {
-                p.label().to_string()
-            } else {
-                "Ask on use".to_string()
+            let (mic_is_while_using, mic_is_always, mic_is_ask_everytime, mic_is_denied) = match mic_perm {
+                Some(PermissionState::WhileUsingApp) => (true, false, false, false),
+                Some(PermissionState::AllowAlways) => (false, true, false, false),
+                Some(PermissionState::AskEveryTime) => (false, false, true, false),
+                Some(PermissionState::Denied) => (false, false, false, true),
+                _ => (false, false, true, false),
             };
 
-            let cam_status = if let Some(p) = cam_perm {
-                p.label().to_string()
-            } else {
-                "Ask on use".to_string()
+            let (cam_is_while_using, cam_is_always, cam_is_ask_everytime, cam_is_denied) = match cam_perm {
+                Some(PermissionState::WhileUsingApp) => (true, false, false, false),
+                Some(PermissionState::AllowAlways) => (false, true, false, false),
+                Some(PermissionState::AskEveryTime) => (false, false, true, false),
+                Some(PermissionState::Denied) => (false, false, false, true),
+                _ => (false, false, true, false),
             };
 
-            let loc_status = if let Some(p) = loc_perm {
-                p.label().to_string()
+            let mic_status_text = if mic_is_while_using {
+                "While using app".to_string()
+            } else if mic_is_always {
+                "Allow always".to_string()
+            } else if mic_is_ask_everytime {
+                "Ask every time".to_string()
+            } else if mic_is_denied {
+                "Blocked / Denied".to_string()
             } else {
-                "Ask on use".to_string()
+                "Ask every time".to_string()
             };
 
-            let screen_status = if let Some(p) = screen_perm {
-                p.label().to_string()
+            let cam_status_text = if cam_is_while_using {
+                "While using app".to_string()
+            } else if cam_is_always {
+                "Allow always".to_string()
+            } else if cam_is_ask_everytime {
+                "Ask every time".to_string()
+            } else if cam_is_denied {
+                "Blocked / Denied".to_string()
             } else {
-                "Ask on use".to_string()
+                "Ask every time".to_string()
             };
 
             let binary_name = std::path::Path::new(&rec.exe_path)
@@ -187,12 +198,16 @@ impl ManagerDialog {
                 binary_name: binary_name.into(),
                 exe_path: rec.exe_path.into(),
                 last_accessed: last_accessed.into(),
-                mic_status: mic_status.into(),
-                cam_status: cam_status.into(),
-                loc_status: loc_status.into(),
-                screen_status: screen_status.into(),
-                mic_is_allowed,
-                cam_is_allowed,
+                mic_status_text: mic_status_text.into(),
+                cam_status_text: cam_status_text.into(),
+                mic_is_while_using,
+                mic_is_always,
+                mic_is_ask_everytime,
+                mic_is_denied,
+                cam_is_while_using,
+                cam_is_always,
+                cam_is_ask_everytime,
+                cam_is_denied,
                 is_streaming,
             });
         }

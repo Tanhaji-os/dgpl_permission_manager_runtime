@@ -60,7 +60,7 @@ impl CliHandler {
         println!("  list | apps                           List all apps, permissions, and last-used access history");
         println!("  manage | gui                          Open visual Slint liquid-glass App Permission Manager");
         println!("  history | timeline [limit]            Show Android Privacy Dashboard chronological sensor usage timeline");
-        println!("  grant <app_id> <sensor> <mode>        Grant permission (mode: always, while-using, one-time)");
+        println!("  grant <app_id> <sensor> <mode>        Grant permission (mode: always, while-using, ask, one-time, deny)");
         println!("  revoke <app_id> <sensor>              Revoke an app's sensor permission");
         println!("  audit                                 View raw security access audit log");
         println!("  daemon                                Run background stream broker & permission monitor");
@@ -317,7 +317,7 @@ impl CliHandler {
 
     fn cmd_grant(args: &[String]) {
         if args.len() < 3 {
-            eprintln!("Usage: dgpl-perm grant <app_id|binary> <sensor> <always|while-using|one-time>");
+            eprintln!("Usage: dgpl-perm grant <app_id|binary> <sensor> <always|while-using|ask|one-time|deny>");
             return;
         }
 
@@ -337,8 +337,10 @@ impl CliHandler {
 
         let state = match mode.as_str() {
             "always" => PermissionState::AllowAlways,
-            "while-using" => PermissionState::WhileUsingApp,
-            "one-time" => {
+            "while-using" | "whileusing" => PermissionState::WhileUsingApp,
+            "ask" | "ask-everytime" | "askeverytime" => PermissionState::AskEveryTime,
+            "deny" | "denied" | "block" => PermissionState::Denied,
+            "one-time" | "onetime" => {
                 let now = chrono::Local::now().timestamp();
                 PermissionState::OneTime {
                     token: uuid::Uuid::new_v4().to_string(),
@@ -347,7 +349,7 @@ impl CliHandler {
                 }
             }
             _ => {
-                eprintln!("Unknown mode '{}'. Use: always, while-using, one-time", mode);
+                eprintln!("Unknown mode '{}'. Use: always, while-using, ask, one-time, deny", mode);
                 return;
             }
         };
