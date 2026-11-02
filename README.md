@@ -20,3 +20,4 @@ cargo build --release
 sudo install -m 755 ../target/release/dgpl-perm /usr/local/bin/dgpl-perm
 systemctl --user enable --now dgpl-permission-manager.service
 ```
+
