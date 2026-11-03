@@ -1,10 +1,10 @@
 [package]
 name = "dgpl-permission-manager-runtime"
-version.workspace = true
-edition.workspace = true
-authors.workspace = true
-license.workspace = true
-repository.workspace = true
+version = "1.0.0"
+edition = "2021"
+authors = ["Durbhasi Gurukulam Private Limited <support@durbhasigurukulam.com>"]
+license = "Proprietary"
+repository = "https://github.com/vk-alto-none/dgpl_permission_manager_runtime"
 description = "Desktop runtime daemons, CLI manager, KDE tray indicator, and Slint liquid-glass UI for DGPL Permission Manager"
 
 [[bin]]
@@ -12,19 +12,19 @@ name = "dgpl-perm"
 path = "src/main.rs"
 
 [dependencies]
-dgpl-permission-manager-core = { path = "../dgpl_permission_manager_core" }
-serde = { workspace = true }
-serde_json = { workspace = true }
-chrono = { workspace = true }
-tokio = { workspace = true }
-zbus = { workspace = true }
-libc = { workspace = true }
-nix = { workspace = true }
-ctrlc = { workspace = true }
-uuid = { workspace = true }
-ksni = { workspace = true }
-slint = { workspace = true }
+dgpl-permission-manager-core = { path = "../dgpl_permission_manager_core", version = "1.0.0" }
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+chrono = { version = "0.4", features = ["serde"] }
+tokio = { version = "1.38", features = ["full"] }
+zbus = { version = "4.4", default-features = false, features = ["tokio"] }
+libc = "0.2"
+nix = { version = "0.29", features = ["process", "signal", "fs", "user"] }
+ctrlc = "3.4"
+uuid = { version = "1.8", features = ["v4", "serde"] }
+ksni = { version = "0.3.7", default-features = false, features = ["async-io", "blocking"] }
+slint = "1.18.1"
 
 [build-dependencies]
-slint-build = { workspace = true }
+slint-build = "1.18.1"
 
