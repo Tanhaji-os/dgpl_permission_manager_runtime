@@ -50,7 +50,8 @@ impl PrivacyTray {
         if let Ok(xdir) = std::env::var("XDG_RUNTIME_DIR") {
             cmd.env("XDG_RUNTIME_DIR", xdir);
         } else {
-            cmd.env("XDG_RUNTIME_DIR", "/run/user/1000");
+            let uid = unsafe { libc::getuid() };
+            cmd.env("XDG_RUNTIME_DIR", format!("/run/user/{}", uid));
         }
 
         match cmd.spawn() {

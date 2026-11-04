@@ -62,6 +62,7 @@ fi
 
 SYSTEMD_USER_DIR="$HOME/.config/systemd/user"
 AUTOSTART_DIR="$HOME/.config/autostart"
+APPLICATIONS_DIR="$HOME/.local/share/applications"
 
 # ------------------------------------------------------------------------------
 # 1. Uninstall Routine
@@ -78,7 +79,12 @@ if [ "$UNINSTALL" = true ]; then
     
     # Remove files
     rm -f "$SYSTEMD_USER_DIR/$SERVICE_NAME"
+    rm -f "$SYSTEMD_USER_DIR/dgpl-permission-manager-tray.service" 2>/dev/null || true
     rm -f "$AUTOSTART_DIR/$DESKTOP_ENTRY"
+    rm -f "$APPLICATIONS_DIR/$DESKTOP_ENTRY"
+    if [ "$USER_MODE" = false ] && command -v sudo &>/dev/null; then
+        sudo rm -f "/usr/local/share/applications/$DESKTOP_ENTRY" 2>/dev/null || true
+    fi
     
     if [ "$USER_MODE" = true ]; then
         rm -f "$INSTALL_BIN_DIR/$BIN_NAME"
@@ -190,16 +196,18 @@ fi
 # ------------------------------------------------------------------------------
 # 5. Service & Autostart Deployment
 # ------------------------------------------------------------------------------
-echo -e "\n${BOLD}⚙️ Deploying user services & desktop autostart...${NC}"
+echo -e "\n${BOLD}⚙️ Deploying user services, desktop launcher & autostart...${NC}"
 if [ "$DRY_RUN" = false ]; then
-    mkdir -p "$SYSTEMD_USER_DIR" "$AUTOSTART_DIR"
+    mkdir -p "$SYSTEMD_USER_DIR" "$AUTOSTART_DIR" "$APPLICATIONS_DIR"
+    rm -f "$SYSTEMD_USER_DIR/dgpl-permission-manager-tray.service" 2>/dev/null || true
     
-    # 5.1 Systemd User Unit
+    # 5.1 Systemd User Unit (Daemon with embedded resilient background tray supervisor)
     cat <<EOF > "$SYSTEMD_USER_DIR/$SERVICE_NAME"
 [Unit]
 Description=DGPL Permission Manager Runtime & Privacy Daemon
 Documentation=https://github.com/vk-alto-none/dgpl_permission_manager_runtime
 After=graphical-session.target pipewire.service
+Wants=pipewire.service
 PartOf=graphical-session.target
 
 [Service]
@@ -213,31 +221,51 @@ Environment=WAYLAND_DISPLAY=%E{WAYLAND_DISPLAY}
 Environment=DISPLAY=%E{DISPLAY}
 
 [Install]
-WantedBy=graphical-session.target
+WantedBy=graphical-session.target default.target
 EOF
 
-    # 5.2 XDG Desktop Autostart Entry (Fallback for non-systemd or desktop environments)
-    cat <<EOF > "$AUTOSTART_DIR/$DESKTOP_ENTRY"
+    # 5.2 Application Menu Launcher (Launches Visual Slint Management GUI directly)
+    cat <<EOF > "$APPLICATIONS_DIR/$DESKTOP_ENTRY"
 [Desktop Entry]
 Type=Application
 Name=DGPL Permission Manager
-Comment=Android-style Privacy and Runtime Permission Manager
+Comment=Android-style Privacy and Runtime Permission Control Center
+Exec=$INSTALL_BIN_DIR/$BIN_NAME manage
+Icon=security-high
+Terminal=false
+Categories=Utility;Security;System;Settings;
+Keywords=privacy;permission;camera;mic;microphone;sensor;security;
+StartupNotify=true
+EOF
+    if [ "$USER_MODE" = false ] && command -v sudo &>/dev/null; then
+        sudo mkdir -p /usr/local/share/applications 2>/dev/null || true
+        sudo cp "$APPLICATIONS_DIR/$DESKTOP_ENTRY" /usr/local/share/applications/ 2>/dev/null || true
+    fi
+
+    # 5.3 XDG Desktop Autostart Entry (Fallback for non-systemd or desktop environments)
+    cat <<EOF > "$AUTOSTART_DIR/$DESKTOP_ENTRY"
+[Desktop Entry]
+Type=Application
+Name=DGPL Permission Manager Daemon
+Comment=Android-style Privacy and Runtime Permission Daemon
 Exec=$INSTALL_BIN_DIR/$BIN_NAME daemon
 Icon=security-high
 Terminal=false
 Categories=Utility;Security;System;
 X-GNOME-Autostart-enabled=true
-X-KDE-autostart-phase=2
+X-KDE-autostart-after=panel
 EOF
 
-    # 5.3 Reload systemd if available
+    # 5.4 Reload systemd if available and restart service
     if command -v systemctl &>/dev/null; then
-        echo "Enabling and starting systemd user service..."
+        echo "Enabling and restarting systemd user service..."
         systemctl --user daemon-reload
-        systemctl --user enable --now "$SERVICE_NAME" 2>/dev/null || true
+        systemctl --user enable "$SERVICE_NAME" 2>/dev/null || true
+        systemctl --user restart "$SERVICE_NAME" 2>/dev/null || true
     fi
 else
     echo -e "${CYAN}[DRY-RUN] Generated $SYSTEMD_USER_DIR/$SERVICE_NAME${NC}"
+    echo -e "${CYAN}[DRY-RUN] Generated $APPLICATIONS_DIR/$DESKTOP_ENTRY${NC}"
     echo -e "${CYAN}[DRY-RUN] Generated $AUTOSTART_DIR/$DESKTOP_ENTRY${NC}"
 fi
 
@@ -250,3 +278,4 @@ echo -e "Check Live Status    : ${CYAN}$BIN_NAME status${NC}"
 echo -e "List Registered Apps : ${CYAN}$BIN_NAME apps${NC}"
 echo -e "View System Logs     : ${CYAN}journalctl --user -u $SERVICE_NAME -f${NC}"
 echo -e "Uninstall Command    : ${CYAN}./install.sh --uninstall${NC}\n"
+

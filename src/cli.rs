@@ -37,10 +37,13 @@ impl CliHandler {
                 let engine = PermissionEngine::new();
                 let tray = PrivacyTray::new(engine);
                 println!("🛡️ DGPL Privacy Tray active with live Green Privacy Dot.");
-                let handle = tray.spawn().expect("Failed to spawn StatusNotifierItem tray");
-                PrivacyTray::start_monitor_thread(handle);
-                loop {
-                    std::thread::park();
+                let handle = tray
+                    .assume_sni_available(true)
+                    .spawn()
+                    .expect("Failed to spawn StatusNotifierItem tray");
+                PrivacyTray::start_monitor_thread(handle.clone());
+                while !handle.is_closed() {
+                    std::thread::sleep(std::time::Duration::from_millis(1000));
                 }
             }
             "-h" | "--help" | "help" => Self::print_help(),
@@ -86,16 +89,33 @@ impl CliHandler {
         }
 
         let engine = PermissionEngine::new();
-        let tray = PrivacyTray::new(engine.clone());
-        match tray.spawn() {
-            Ok(handle) => {
-                println!("🛡️ DGPL Privacy Tray attached to system tray with live Green Privacy Dot.");
-                PrivacyTray::start_monitor_thread(handle);
+
+        // Spawn resilient background tray supervisor thread
+        // Automatically retries if D-Bus StatusNotifierWatcher is not yet active at boot
+        // and reconnects automatically if the desktop session or panel restarts
+        let engine_for_tray = engine.clone();
+        std::thread::spawn(move || {
+            loop {
+                let tray = PrivacyTray::new(engine_for_tray.clone());
+                match tray.assume_sni_available(true).spawn() {
+                    Ok(handle) => {
+                        println!("🛡️ DGPL Privacy Tray attached to system tray with live Green Privacy Dot.");
+                        PrivacyTray::start_monitor_thread(handle.clone());
+                        while !handle.is_closed() {
+                            std::thread::sleep(std::time::Duration::from_millis(1000));
+                        }
+                        eprintln!("⚠️ DGPL Privacy Tray connection closed. Will attempt reconnect in 2s...");
+                    }
+                    Err(_) => {
+                        // Desktop panel / SNI watcher not ready yet during boot (e.g. Plasma starting)
+                        // Sleep and retry smoothly in background without blocking daemon
+                        std::thread::sleep(std::time::Duration::from_millis(1500));
+                    }
+                }
+                std::thread::sleep(std::time::Duration::from_millis(1000));
             }
-            Err(e) => {
-                eprintln!("⚠️ Notice: StatusNotifierItem tray host not found ({:?}), proceeding with headless daemon.", e);
-            }
-        }
+        });
+
         let daemon = PermissionDaemon::with_engine(engine);
         daemon.run();
     }
