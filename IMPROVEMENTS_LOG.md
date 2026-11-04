@@ -2,6 +2,36 @@
 <!-- Continuous Architectural Improvement Log & Postmortem SSOT -->
 <!-- Authority: DGPL-LAW-TRUTH-001 / Rule 08 / DGPL-LAW-DESK-001 -->
 
+## [2026-11-04] Runtime v1.3: 4-Sensor Parity, Periodic Fallback Interception & Unset State Clarity
+
+### 1. Problem & Operational Bottlenecks
+1. **Missing Location & ScreenCast App-Level Controls**:
+   - The Slint UI only displayed Microphone and Camera rows for each application. Users had no UI mechanism to view or toggle fine-grained per-app permissions for GeoClue Location or Wayland Screen Sharing.
+2. **Auto-Reverting to "Ask" When Denying Both Sensors**:
+   - Setting both Mic and Cam to Denied resulted in one immediately bouncing back to `Ask every time` due to SQLite's `INSERT OR REPLACE` triggering `ON DELETE CASCADE` across foreign keys.
+3. **Misleading "Active" Highlight on Unconfigured Applications**:
+   - Newly discovered apps with no explicit DB record defaulted to rendering `Current: Ask every time` and illuminating the amber `[ ? Ask (Active) ]` button as if the user had actively configured that policy.
+4. **Direct Device Inotify Blind Spot**:
+   - If an application opened `/dev/video*` or `/dev/snd/pcm*c` when inotify watches were not armed or missed an event, direct opens bypassed daemon gating.
+
+---
+
+### 2. Solutions & Architecture Delivered
+1. **Full 4-Sensor App Permission Cards (`ui/prompt.slint` & `src/manager_ui.rs`)**:
+   - Expanded `AppPermissionItem` to include `loc-*` and `screen-*` fields.
+   - Added `📍 Loc:` and `🖥️ Screen:` rows to every app card with status pills (`While Using`, `Always`, `Ask`, `Deny`) and action buttons.
+   - Connected callbacks to `root.set-app-sensor-perm(app.app-id, "location" | "screencast", mode)`.
+2. **Unconfigured State Clarity (`src/manager_ui.rs`)**:
+   - Unset permissions now produce `(false, false, false, false)` boolean flags, leaving all 4 buttons unselected.
+   - Status badge explicitly displays `Current: Not Configured (Prompt on Access)` in neutral styling.
+3. **Dual-Loop Direct Device Scanner (`src/daemon.rs`)**:
+   - Implemented a 1000ms periodic direct device fallback scan alongside PipeWire scanning.
+   - Guarantees that any direct hardware open of `/dev/video*` or `/dev/snd/pcm*c` is caught, frozen with `SIGSTOP`, and evaluated against SQLite even if inotify fails.
+4. **Permanent Denial for Qrca**:
+   - Staged and verified explicit `Denied` records for `org.kde.qrca.wifi` across Camera and Microphone in SQLite WAL storage.
+
+---
+
 ## [2026-11-04] Runtime v1.2: Dynamic Hardware Adaptation, Missing-Device UI Handling & Sensor Probe Engine
 
 ### 1. Problem & Operational Bottlenecks

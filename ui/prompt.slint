@@ -8,6 +8,8 @@ export struct AppPermissionItem {
     last-accessed: string,
     mic-status-text: string,
     cam-status-text: string,
+    loc-status-text: string,
+    screen-status-text: string,
     mic-is-while-using: bool,
     mic-is-always: bool,
     mic-is-ask-everytime: bool,
@@ -16,6 +18,14 @@ export struct AppPermissionItem {
     cam-is-always: bool,
     cam-is-ask-everytime: bool,
     cam-is-denied: bool,
+    loc-is-while-using: bool,
+    loc-is-always: bool,
+    loc-is-ask-everytime: bool,
+    loc-is-denied: bool,
+    screen-is-while-using: bool,
+    screen-is-always: bool,
+    screen-is-ask-everytime: bool,
+    screen-is-denied: bool,
     is-streaming: bool,
 }
 
@@ -1089,6 +1099,128 @@ export component PermissionManagerWindow inherits Window {
                                         is_active: app.cam-is-denied;
                                         active_color: #ff5252;
                                         clicked => { root.set-app-sensor-perm(app.app-id, "camera", "deny"); }
+                                    }
+                                }
+
+                                // 3. Location Row
+                                HorizontalLayout {
+                                    spacing: 8px;
+                                    Text {
+                                        text: "📍 Loc:";
+                                        font-size: 11px;
+                                        font-weight: 700;
+                                        color: #8c96b5;
+                                        vertical-alignment: center;
+                                        width: 60px;
+                                    }
+
+                                    // Current Status Badge
+                                    Rectangle {
+                                        height: 24px;
+                                        border-radius: 6px;
+                                        background: app.loc-is-denied ? #381a1a : (app.loc-is-while-using || app.loc-is-always ? #122b1f : (app.loc-is-ask-everytime ? #2b2414 : #1c202e));
+                                        border-width: 1px;
+                                        border-color: app.loc-is-denied ? #ff5252 : (app.loc-is-while-using || app.loc-is-always ? #00e676 : (app.loc-is-ask-everytime ? #f59e0b : #5c6685));
+                                        y: (parent.height - self.height) / 2;
+                                        HorizontalLayout {
+                                            padding-left: 8px; padding-right: 8px;
+                                            alignment: center;
+                                            Text {
+                                                text: "Current: " + app.loc-status-text;
+                                                font-size: 10px;
+                                                font-weight: 700;
+                                                color: app.loc-is-denied ? #ff5252 : (app.loc-is-while-using || app.loc-is-always ? #00e676 : (app.loc-is-ask-everytime ? #f59e0b : #8c96b5));
+                                                vertical-alignment: center;
+                                            }
+                                        }
+                                    }
+
+                                    Rectangle { } // Spacer
+
+                                    ActionButton {
+                                        text: app.loc-is-while-using ? "🟢 While Using (Active)" : "While Using";
+                                        is_active: app.loc-is-while-using;
+                                        active_color: #00e676;
+                                        clicked => { root.set-app-sensor-perm(app.app-id, "location", "while-using"); }
+                                    }
+                                    ActionButton {
+                                        text: app.loc-is-always ? "⭐ Always (Active)" : "Always";
+                                        is_active: app.loc-is-always;
+                                        active_color: #00e5ff;
+                                        clicked => { root.set-app-sensor-perm(app.app-id, "location", "always"); }
+                                    }
+                                    ActionButton {
+                                        text: app.loc-is-ask-everytime ? "❓ Ask (Active)" : "Ask";
+                                        is_active: app.loc-is-ask-everytime;
+                                        active_color: #f59e0b;
+                                        clicked => { root.set-app-sensor-perm(app.app-id, "location", "ask"); }
+                                    }
+                                    ActionButton {
+                                        text: app.loc-is-denied ? "⛔ Denied (Active)" : "Deny";
+                                        is_active: app.loc-is-denied;
+                                        active_color: #ff5252;
+                                        clicked => { root.set-app-sensor-perm(app.app-id, "location", "deny"); }
+                                    }
+                                }
+
+                                // 4. ScreenCast Row
+                                HorizontalLayout {
+                                    spacing: 8px;
+                                    Text {
+                                        text: "🖥️ Screen:";
+                                        font-size: 11px;
+                                        font-weight: 700;
+                                        color: #8c96b5;
+                                        vertical-alignment: center;
+                                        width: 60px;
+                                    }
+
+                                    // Current Status Badge
+                                    Rectangle {
+                                        height: 24px;
+                                        border-radius: 6px;
+                                        background: app.screen-is-denied ? #381a1a : (app.screen-is-while-using || app.screen-is-always ? #122b1f : (app.screen-is-ask-everytime ? #2b2414 : #1c202e));
+                                        border-width: 1px;
+                                        border-color: app.screen-is-denied ? #ff5252 : (app.screen-is-while-using || app.screen-is-always ? #00e676 : (app.screen-is-ask-everytime ? #f59e0b : #5c6685));
+                                        y: (parent.height - self.height) / 2;
+                                        HorizontalLayout {
+                                            padding-left: 8px; padding-right: 8px;
+                                            alignment: center;
+                                            Text {
+                                                text: "Current: " + app.screen-status-text;
+                                                font-size: 10px;
+                                                font-weight: 700;
+                                                color: app.screen-is-denied ? #ff5252 : (app.screen-is-while-using || app.screen-is-always ? #00e676 : (app.screen-is-ask-everytime ? #f59e0b : #8c96b5));
+                                                vertical-alignment: center;
+                                            }
+                                        }
+                                    }
+
+                                    Rectangle { } // Spacer
+
+                                    ActionButton {
+                                        text: app.screen-is-while-using ? "🟢 While Using (Active)" : "While Using";
+                                        is_active: app.screen-is-while-using;
+                                        active_color: #00e676;
+                                        clicked => { root.set-app-sensor-perm(app.app-id, "screencast", "while-using"); }
+                                    }
+                                    ActionButton {
+                                        text: app.screen-is-always ? "⭐ Always (Active)" : "Always";
+                                        is_active: app.screen-is-always;
+                                        active_color: #00e5ff;
+                                        clicked => { root.set-app-sensor-perm(app.app-id, "screencast", "always"); }
+                                    }
+                                    ActionButton {
+                                        text: app.screen-is-ask-everytime ? "❓ Ask (Active)" : "Ask";
+                                        is_active: app.screen-is-ask-everytime;
+                                        active_color: #f59e0b;
+                                        clicked => { root.set-app-sensor-perm(app.app-id, "screencast", "ask"); }
+                                    }
+                                    ActionButton {
+                                        text: app.screen-is-denied ? "⛔ Denied (Active)" : "Deny";
+                                        is_active: app.screen-is-denied;
+                                        active_color: #ff5252;
+                                        clicked => { root.set-app-sensor-perm(app.app-id, "screencast", "deny"); }
                                     }
                                 }
                             }

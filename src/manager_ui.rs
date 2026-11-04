@@ -180,13 +180,16 @@ impl ManagerDialog {
         for (_, rec) in apps {
             let mic_perm = rec.permissions.get(&SensorType::Microphone);
             let cam_perm = rec.permissions.get(&SensorType::Camera);
+            let loc_perm = rec.permissions.get(&SensorType::Location);
+            let screen_perm = rec.permissions.get(&SensorType::ScreenCast);
 
             let (mic_is_while_using, mic_is_always, mic_is_ask_everytime, mic_is_denied) = match mic_perm {
                 Some(PermissionState::WhileUsingApp) => (true, false, false, false),
                 Some(PermissionState::AllowAlways) => (false, true, false, false),
                 Some(PermissionState::AskEveryTime) => (false, false, true, false),
                 Some(PermissionState::Denied) => (false, false, false, true),
-                _ => (false, false, true, false),
+                Some(PermissionState::OneTime { .. }) => (false, false, false, false),
+                None => (false, false, false, false),
             };
 
             let (cam_is_while_using, cam_is_always, cam_is_ask_everytime, cam_is_denied) = match cam_perm {
@@ -194,7 +197,26 @@ impl ManagerDialog {
                 Some(PermissionState::AllowAlways) => (false, true, false, false),
                 Some(PermissionState::AskEveryTime) => (false, false, true, false),
                 Some(PermissionState::Denied) => (false, false, false, true),
-                _ => (false, false, true, false),
+                Some(PermissionState::OneTime { .. }) => (false, false, false, false),
+                None => (false, false, false, false),
+            };
+
+            let (loc_is_while_using, loc_is_always, loc_is_ask_everytime, loc_is_denied) = match loc_perm {
+                Some(PermissionState::WhileUsingApp) => (true, false, false, false),
+                Some(PermissionState::AllowAlways) => (false, true, false, false),
+                Some(PermissionState::AskEveryTime) => (false, false, true, false),
+                Some(PermissionState::Denied) => (false, false, false, true),
+                Some(PermissionState::OneTime { .. }) => (false, false, false, false),
+                None => (false, false, false, false),
+            };
+
+            let (screen_is_while_using, screen_is_always, screen_is_ask_everytime, screen_is_denied) = match screen_perm {
+                Some(PermissionState::WhileUsingApp) => (true, false, false, false),
+                Some(PermissionState::AllowAlways) => (false, true, false, false),
+                Some(PermissionState::AskEveryTime) => (false, false, true, false),
+                Some(PermissionState::Denied) => (false, false, false, true),
+                Some(PermissionState::OneTime { .. }) => (false, false, false, false),
+                None => (false, false, false, false),
             };
 
             let mic_status_text = if mic_is_while_using {
@@ -206,7 +228,7 @@ impl ManagerDialog {
             } else if mic_is_denied {
                 "Blocked / Denied".to_string()
             } else {
-                "Ask every time".to_string()
+                "Not Configured (Prompt on Access)".to_string()
             };
 
             let cam_status_text = if cam_is_while_using {
@@ -218,7 +240,31 @@ impl ManagerDialog {
             } else if cam_is_denied {
                 "Blocked / Denied".to_string()
             } else {
+                "Not Configured (Prompt on Access)".to_string()
+            };
+
+            let loc_status_text = if loc_is_while_using {
+                "While using app".to_string()
+            } else if loc_is_always {
+                "Allow always".to_string()
+            } else if loc_is_ask_everytime {
                 "Ask every time".to_string()
+            } else if loc_is_denied {
+                "Blocked / Denied".to_string()
+            } else {
+                "Not Configured (Prompt on Access)".to_string()
+            };
+
+            let screen_status_text = if screen_is_while_using {
+                "While using app".to_string()
+            } else if screen_is_always {
+                "Allow always".to_string()
+            } else if screen_is_ask_everytime {
+                "Ask every time".to_string()
+            } else if screen_is_denied {
+                "Blocked / Denied".to_string()
+            } else {
+                "Not Configured (Prompt on Access)".to_string()
             };
 
             let binary_name = std::path::Path::new(&rec.exe_path)
@@ -245,6 +291,8 @@ impl ManagerDialog {
                 last_accessed: last_accessed.into(),
                 mic_status_text: mic_status_text.into(),
                 cam_status_text: cam_status_text.into(),
+                loc_status_text: loc_status_text.into(),
+                screen_status_text: screen_status_text.into(),
                 mic_is_while_using,
                 mic_is_always,
                 mic_is_ask_everytime,
@@ -253,6 +301,14 @@ impl ManagerDialog {
                 cam_is_always,
                 cam_is_ask_everytime,
                 cam_is_denied,
+                loc_is_while_using,
+                loc_is_always,
+                loc_is_ask_everytime,
+                loc_is_denied,
+                screen_is_while_using,
+                screen_is_always,
+                screen_is_ask_everytime,
+                screen_is_denied,
                 is_streaming,
             });
         }

@@ -38,7 +38,7 @@ impl PermissionDaemon {
             running.store(false, Ordering::SeqCst);
         }).expect("Error setting Ctrl-C handler");
 
-        let watcher = DeviceInotifyWatcher::new();
+        let mut watcher = DeviceInotifyWatcher::new();
         if watcher.is_some() {
             println!("⚡ Kernel inotify device watcher initialized (0.0% idle CPU).");
         } else {
@@ -49,21 +49,28 @@ impl PermissionDaemon {
         let mut active_direct_devices: HashMap<u32, (u32, SensorType)> = HashMap::new();
 
         let mut last_pw_scan = Instant::now() - Duration::from_secs(10);
+        let mut last_direct_scan = Instant::now() - Duration::from_secs(10);
         let mut last_cleanup = Instant::now();
         let mut initial_scan = true;
 
         while self.running.load(Ordering::SeqCst) {
             // 1. Kernel inotify event wait on /dev/video* and /dev/snd/pcm*c
             // Blocks in kernel poll() consuming 0.0% CPU when no device open occurs.
-            let device_event_triggered = if let Some(ref w) = watcher {
+            let device_event_triggered = if let Some(ref mut w) = watcher {
                 w.poll_open_event(250)
             } else {
                 std::thread::sleep(Duration::from_millis(250));
                 false
             };
 
-            // On initial startup or when inotify detects an open event, scan direct devices
-            if initial_scan || device_event_triggered {
+            let now = Instant::now();
+            let should_direct_scan = initial_scan
+                || device_event_triggered
+                || last_direct_scan.elapsed() >= Duration::from_millis(1000);
+
+            // On initial startup, inotify open/creation event, or periodic 1000ms fallback: scan direct devices
+            if should_direct_scan {
+                last_direct_scan = now;
                 let direct_accesses = DirectDeviceInterceptor::scan_direct_device_accesses();
                 for dev in &direct_accesses {
                     let fake_node_id = 1_000_000 + dev.pid;
