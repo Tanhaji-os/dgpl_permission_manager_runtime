@@ -194,6 +194,16 @@ else
 fi
 
 # ------------------------------------------------------------------------------
+# 4.5 Hardware Privacy Sensor Probe
+# ------------------------------------------------------------------------------
+echo -e "\n${BOLD}🔍 Probing system privacy sensor hardware...${NC}"
+if [ "$DRY_RUN" = false ]; then
+    "$INSTALL_BIN_DIR/$BIN_NAME" probe || true
+else
+    echo -e "${CYAN}[DRY-RUN] $INSTALL_BIN_DIR/$BIN_NAME probe${NC}"
+fi
+
+# ------------------------------------------------------------------------------
 # 5. Service & Autostart Deployment
 # ------------------------------------------------------------------------------
 echo -e "\n${BOLD}⚙️ Deploying user services, desktop launcher & autostart...${NC}"

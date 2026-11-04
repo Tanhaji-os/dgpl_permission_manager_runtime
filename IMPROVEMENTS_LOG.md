@@ -2,6 +2,31 @@
 <!-- Continuous Architectural Improvement Log & Postmortem SSOT -->
 <!-- Authority: DGPL-LAW-TRUTH-001 / Rule 08 / DGPL-LAW-DESK-001 -->
 
+## [2026-11-04] Runtime v1.2: Dynamic Hardware Adaptation, Missing-Device UI Handling & Sensor Probe Engine
+
+### 1. Problem & Operational Bottlenecks
+1. **Misleading Hardware Indicators on Laptops/Desktops Without Webcams**:
+   - The Slint UI and CLI `status` previously presented Webcam toggles as available even if no physical camera was attached to the workstation. Toggling missing hardware attempted unnecessary ACL manipulations.
+2. **Missing Real-Time Hardware Re-Detection**:
+   - Users plugging in external USB webcams, audio interfaces, or wireless headsets had no way to trigger a live hardware re-probe without completely restarting the daemon.
+3. **Absence of Dedicated Hardware Diagnostic CLI**:
+   - Diagnosing privacy device status required running multiple manual commands (`ls /dev/video*`, `wpctl status`, `aplay -l`, `systemctl status geoclue`).
+
+---
+
+### 2. Solutions & Architecture Delivered
+1. **Adaptive Missing-Device Slint UI (`ui/prompt.slint` & `src/manager_ui.rs`)**:
+   - Sensor cards dynamically display authentic hardware model names (e.g. `Ryzen HD Audio Controller Digital Microphone`, `V4L2 Video Capture Device`).
+   - Missing or inactive sensors render amber warning badges (`⚠️ No Webcam Detected`, `⚠️ No Microphone Detected`, `⚠️ Location Inactive`) and disable interaction toggles with `"Not Present"` buttons.
+   - Added `"🔄 Re-detect Sensors"` header button with debounced asynchronous thread execution and live probing state animation.
+2. **Dedicated CLI Probe Command (`src/cli.rs`)**:
+   - Added `dgpl-perm probe` and `dgpl-perm hardware` (supporting `--json`) outputting comprehensive hardware telemetry: active OS user, display server, camera, microphone, location provider, and screencast backend.
+   - Enhanced `dgpl-perm status` with dynamic hardware model names and `[ NOT INSTALLED / NO WEBCAM ]` badges.
+3. **Automated Post-Installation Hardware Probe (`install.sh`)**:
+   - Added Step 4.5 in `install.sh` executing an empirical hardware probe immediately after binary installation.
+
+---
+
 ## [2026-11-04] Runtime v1.1: Boot Tray Resiliency, Display Forwarding Sanitization & Desktop Integration
 
 ### 1. Problem & Operational Bottlenecks
@@ -19,10 +44,10 @@
      Environment=WAYLAND_DISPLAY=%E{WAYLAND_DISPLAY}
      Environment=DISPLAY=%E{DISPLAY}
      ```
-   - In systemd user units, `%E` resolves to `~/.config`. Consequently, `WAYLAND_DISPLAY` was expanded to `/home/vikas/.config{WAYLAND_DISPLAY}` and `DISPLAY` to `/home/vikas/.config{DISPLAY}`.
+   - In systemd user units, `%E` resolves to `~/.config`. Consequently, `WAYLAND_DISPLAY` was expanded to `$HOME/.config{WAYLAND_DISPLAY}` and `DISPLAY` to `$HOME/.config{DISPLAY}`.
 4. **Winit/Slint Fatal Panic on Tray Click**:
    - When the user clicked the StatusNotifierItem tray icon, the tray process invoked `Self::launch_gui()` to spawn `dgpl-perm manage`.
-   - The spawned subprocess inherited `/home/vikas/.config{WAYLAND_DISPLAY}`.
+   - The spawned subprocess inherited `$HOME/.config{WAYLAND_DISPLAY}`.
    - Winit failed to locate the Wayland compositor at that non-existent socket path, and `PermissionManagerWindow::new().unwrap()` panicked with `Could not find wayland compositor / No backends configured`.
 5. **Missing Desktop Application Menu Launcher**:
    - Kickoff / Application Menu entries (`.desktop`) were not installed to `~/.local/share/applications/` or `/usr/local/share/applications/`, preventing manual GUI launch from application menus.

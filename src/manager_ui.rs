@@ -102,6 +102,27 @@ impl ManagerDialog {
             }
         });
 
+        // Realtime Hardware Sensor Re-detect Callback
+        let e_redetect = engine.clone();
+        let w_redetect = window.as_weak();
+        window.on_redetect_hardware_requested(move || {
+            if let Some(w) = w_redetect.upgrade() {
+                w.set_is_probing_hardware(true);
+            }
+            let e = e_redetect.clone();
+            let w_clone = w_redetect.clone();
+            std::thread::spawn(move || {
+                let _hw = e.probe_sensor_hardware();
+                std::thread::sleep(std::time::Duration::from_millis(150));
+                let _ = slint::invoke_from_event_loop(move || {
+                    if let Some(w) = w_clone.upgrade() {
+                        w.set_is_probing_hardware(false);
+                        Self::refresh_state(&w, &e);
+                    }
+                });
+            });
+        });
+
         // Close Callback
         let w5 = window.as_weak();
         window.on_close_window(move || {
@@ -115,6 +136,17 @@ impl ManagerDialog {
     }
 
     fn refresh_state(window: &PermissionManagerWindow, engine: &PermissionEngine) {
+        // Empirical hardware sensor probe
+        let hw = engine.probe_sensor_hardware();
+        window.set_has_camera(hw.has_camera);
+        window.set_has_mic(hw.has_microphone);
+        window.set_has_location(hw.has_location);
+        window.set_has_screen(hw.has_screencast);
+        window.set_camera_model_str(hw.camera_model.into());
+        window.set_mic_model_str(hw.mic_model.into());
+        window.set_location_status_str(hw.location_provider.into());
+        window.set_screencast_backend_str(hw.screencast_backend.into());
+
         // Hardware sensor killswitches
         window.set_cam_enabled(engine.get_sensor_hardware(SensorType::Camera).is_enabled());
         window.set_mic_enabled(engine.get_sensor_hardware(SensorType::Microphone).is_enabled());

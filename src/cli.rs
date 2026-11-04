@@ -19,6 +19,7 @@ impl CliHandler {
         let cmd = args[1].to_lowercase();
         match cmd.as_str() {
             "status" => Self::cmd_status(),
+            "probe" | "hardware" => Self::cmd_probe(&args[2..]),
             "sensor" => Self::cmd_sensor(&args[2..]),
             "list" | "apps" => Self::cmd_list(),
             "history" | "timeline" => Self::cmd_history(&args[2..]),
@@ -59,6 +60,7 @@ impl CliHandler {
         println!("Usage: dgpl-perm <command> [options]\n");
         println!("COMMANDS:");
         println!("  status                                Show live sensor states, session overrides, privacy dot, & active streams");
+        println!("  probe | hardware                      Empirically probe physical cameras, microphones, location, and backends");
         println!("  sensor <name> <on|off|toggle> [--session|--this-time] Toggle hardware sensor killswitches (camera/mic/location)");
         println!("  list | apps                           List all apps, permissions, and last-used access history");
         println!("  manage | gui                          Open visual Slint liquid-glass App Permission Manager");
@@ -120,9 +122,46 @@ impl CliHandler {
         daemon.run();
     }
 
+    fn cmd_probe(args: &[String]) {
+        let is_json = args.iter().any(|a| a == "--json");
+        let engine = PermissionEngine::new();
+        let hw = engine.probe_sensor_hardware();
+
+        if is_json {
+            println!("{}", serde_json::to_string_pretty(&hw).unwrap());
+            return;
+        }
+
+        println!("════════════════════════════════════════════════════════════════");
+        println!("🛡️ DGPL PERMISSION MANAGER: HARDWARE SENSOR PROBE");
+        println!("════════════════════════════════════════════════════════════════");
+        println!("Active OS User   : {}", hw.active_user);
+        println!("Display Server   : {}", hw.display_server);
+        println!("----------------------------------------------------------------");
+        println!("📷 Camera Sensor :");
+        println!("  • Physically Present: {}", if hw.has_camera { "\x1b[32mYes\x1b[0m" } else { "\x1b[33mNo (Not Installed)\x1b[0m" });
+        println!("  • Model Name        : {}", hw.camera_model);
+        println!("  • Discovered Nodes  : {:?}", hw.camera_devices);
+        println!("----------------------------------------------------------------");
+        println!("🎙️ Microphone    :");
+        println!("  • Physically Present: {}", if hw.has_microphone { "\x1b[32mYes\x1b[0m" } else { "\x1b[33mNo (Not Installed)\x1b[0m" });
+        println!("  • Model Name        : {}", hw.mic_model);
+        println!("  • Discovered Nodes  : {:?}", hw.mic_devices);
+        println!("----------------------------------------------------------------");
+        println!("📍 Location       :");
+        println!("  • Available Provider: {}", if hw.has_location { "\x1b[32mYes\x1b[0m" } else { "\x1b[33mNo (Inactive)\x1b[0m" });
+        println!("  • Provider Detail   : {}", hw.location_provider);
+        println!("----------------------------------------------------------------");
+        println!("🖥️ ScreenCast     :");
+        println!("  • Available Backend : {}", if hw.has_screencast { "\x1b[32mYes\x1b[0m" } else { "\x1b[33mNo\x1b[0m" });
+        println!("  • Backend Detail    : {}", hw.screencast_backend);
+        println!("════════════════════════════════════════════════════════════════");
+    }
+
     fn cmd_status() {
         let engine = PermissionEngine::new();
         let now = chrono::Local::now().timestamp();
+        let hw = engine.probe_sensor_hardware();
 
         println!("════════════════════════════════════════════════════════════════");
         println!("🛡️ DGPL PERMISSION MANAGER: SENSOR & PRIVACY STATUS");
@@ -154,12 +193,43 @@ impl CliHandler {
             } else {
                 ""
             };
-            let status_str = if status.is_enabled() {
-                format!("\x1b[32m[ ENABLED / AVAILABLE ]\x1b[0m{}", override_badge)
-            } else {
-                format!("\x1b[31m[ DISABLED / KILLSWITCHED ]\x1b[0m{}", override_badge)
+            let (status_str, model_info) = match s {
+                SensorType::Camera => {
+                    if !hw.has_camera {
+                        ("\x1b[33m[ NOT INSTALLED / NO WEBCAM ]\x1b[0m".to_string(), format!(" · {}", hw.camera_model))
+                    } else if status.is_enabled() {
+                        (format!("\x1b[32m[ ENABLED / AVAILABLE ]\x1b[0m{}", override_badge), format!(" · {}", hw.camera_model))
+                    } else {
+                        (format!("\x1b[31m[ DISABLED / KILLSWITCHED ]\x1b[0m{}", override_badge), format!(" · {}", hw.camera_model))
+                    }
+                }
+                SensorType::Microphone => {
+                    if !hw.has_microphone {
+                        ("\x1b[33m[ NOT INSTALLED / NO MIC ]\x1b[0m".to_string(), format!(" · {}", hw.mic_model))
+                    } else if status.is_enabled() {
+                        (format!("\x1b[32m[ ENABLED / AVAILABLE ]\x1b[0m{}", override_badge), format!(" · {}", hw.mic_model))
+                    } else {
+                        (format!("\x1b[31m[ DISABLED / KILLSWITCHED ]\x1b[0m{}", override_badge), format!(" · {}", hw.mic_model))
+                    }
+                }
+                SensorType::Location => {
+                    if !hw.has_location {
+                        ("\x1b[33m[ INACTIVE / NO PROVIDER ]\x1b[0m".to_string(), format!(" · {}", hw.location_provider))
+                    } else if status.is_enabled() {
+                        (format!("\x1b[32m[ ENABLED / AVAILABLE ]\x1b[0m{}", override_badge), format!(" · {}", hw.location_provider))
+                    } else {
+                        (format!("\x1b[31m[ DISABLED / BLOCKED ]\x1b[0m{}", override_badge), format!(" · {}", hw.location_provider))
+                    }
+                }
+                SensorType::ScreenCast => {
+                    if status.is_enabled() {
+                        (format!("\x1b[32m[ ENABLED / AVAILABLE ]\x1b[0m{}", override_badge), format!(" · {}", hw.screencast_backend))
+                    } else {
+                        (format!("\x1b[31m[ DISABLED / BLOCKED ]\x1b[0m{}", override_badge), format!(" · {}", hw.screencast_backend))
+                    }
+                }
             };
-            println!("  {} {:<12} : {}", icon, s.to_string(), status_str);
+            println!("  {} {:<12} : {}{}", icon, s.to_string(), status_str, model_info);
         }
 
         println!("\n🟢 ANDROID PRIVACY INDICATOR:");

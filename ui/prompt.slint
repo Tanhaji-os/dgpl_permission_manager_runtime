@@ -448,6 +448,17 @@ export component PermissionManagerWindow inherits Window {
     in-out property <bool> loc-enabled: true;
     in-out property <bool> screen-enabled: true;
 
+    // Dynamic Hardware Sensor Capabilities
+    in-out property <bool> has-camera: true;
+    in-out property <bool> has-mic: true;
+    in-out property <bool> has-location: true;
+    in-out property <bool> has-screen: true;
+    in-out property <string> camera-model-str: "Internal Webcam";
+    in-out property <string> mic-model-str: "PipeWire Audio Source";
+    in-out property <string> location-status-str: "GeoClue2 Provider";
+    in-out property <string> screencast-backend-str: "Wayland / PipeWire";
+    in-out property <bool> is-probing-hardware: false;
+
     in-out property <bool> has-active-streams: false;
     in-out property <string> privacy-status-text: "⚪ Idle (Hardware Quiet)";
     in-out property <color> privacy-status-color: #00e676;
@@ -459,6 +470,7 @@ export component PermissionManagerWindow inherits Window {
     callback set-app-sensor-perm(string, string, string); // (app-id, sensor, mode)
     callback cut-all-streams();
     callback refresh-requested();
+    callback redetect-hardware-requested();
     callback close-window();
 
     VerticalLayout {
@@ -513,6 +525,33 @@ export component PermissionManagerWindow inherits Window {
                         font-size: 11px;
                         font-weight: 700;
                         color: root.privacy-status-color;
+                        vertical-alignment: center;
+                    }
+                }
+            }
+
+            // Re-detect sensors button
+            Rectangle {
+                width: 156px;
+                height: 32px;
+                border-radius: 16px;
+                background: redetect-touch.has-hover ? #1a3a4d : #102433;
+                border-width: 1px;
+                border-color: #00e5ff;
+                y: (parent.height - self.height) / 2;
+
+                redetect-touch := TouchArea {
+                    clicked => { root.redetect-hardware-requested(); }
+                }
+
+                HorizontalLayout {
+                    alignment: center;
+                    spacing: 6px;
+                    Text {
+                        text: root.is-probing-hardware ? "⏳ Probing..." : "🔄 Re-detect Sensors";
+                        font-size: 11px;
+                        font-weight: 700;
+                        color: #00e5ff;
                         vertical-alignment: center;
                     }
                 }
@@ -592,31 +631,39 @@ export component PermissionManagerWindow inherits Window {
                         // Microphone
                         HorizontalLayout {
                             spacing: 8px;
-                            Text {
-                                text: "🎙️ Mic:";
-                                font-size: 11px;
-                                font-weight: 700;
-                                color: #8c96b5;
-                                vertical-alignment: center;
-                                width: 80px;
+                            VerticalLayout {
+                                alignment: center;
+                                width: 140px;
+                                Text {
+                                    text: "🎙️ Microphone:";
+                                    font-size: 11px;
+                                    font-weight: 700;
+                                    color: #8c96b5;
+                                }
+                                Text {
+                                    text: root.mic-model-str;
+                                    font-size: 9px;
+                                    color: #5c6685;
+                                    overflow: elide;
+                                }
                             }
 
                             // Current Status Badge
                             Rectangle {
                                 height: 24px;
                                 border-radius: 6px;
-                                background: root.mic-enabled ? #122b1f : #381a1a;
+                                background: !root.has-mic ? #2b2312 : (root.mic-enabled ? #122b1f : #381a1a);
                                 border-width: 1px;
-                                border-color: root.mic-enabled ? #00e676 : #ff5252;
+                                border-color: !root.has-mic ? #ffab00 : (root.mic-enabled ? #00e676 : #ff5252);
                                 y: (parent.height - self.height) / 2;
                                 HorizontalLayout {
                                     padding-left: 8px; padding-right: 8px;
                                     alignment: center;
                                     Text {
-                                        text: root.mic-enabled ? "🟢 Active (Available)" : "🔴 Hardware Muted (0W)";
+                                        text: !root.has-mic ? "⚠️ No Microphone" : (root.mic-enabled ? "🟢 Active (Available)" : "🔴 Hardware Muted (0W)");
                                         font-size: 10px;
                                         font-weight: 700;
-                                        color: root.mic-enabled ? #00e676 : #ff5252;
+                                        color: !root.has-mic ? #ffab00 : (root.mic-enabled ? #00e676 : #ff5252);
                                         vertical-alignment: center;
                                     }
                                 }
@@ -624,48 +671,62 @@ export component PermissionManagerWindow inherits Window {
 
                             Rectangle { } // Spacer
 
-                            ActionButton {
+                            if root.has-mic: ActionButton {
                                 text: root.mic-enabled ? "🟢 Enabled (Live)" : "Enable";
                                 is_active: root.mic-enabled;
                                 active_color: #00e676;
                                 clicked => { root.toggle-hardware-sensor("mic"); }
                             }
-                            ActionButton {
+                            if root.has-mic: ActionButton {
                                 text: !root.mic-enabled ? "🔴 Muted (0W) (Live)" : "Mute (0W)";
                                 is_active: !root.mic-enabled;
                                 active_color: #ff5252;
                                 clicked => { root.toggle-hardware-sensor("mic"); }
+                            }
+                            if !root.has-mic: ActionButton {
+                                text: "Not Present";
+                                is_active: false;
+                                active_color: #5c6685;
+                                clicked => { }
                             }
                         }
 
                         // Camera
                         HorizontalLayout {
                             spacing: 8px;
-                            Text {
-                                text: "📷 Webcam:";
-                                font-size: 11px;
-                                font-weight: 700;
-                                color: #8c96b5;
-                                vertical-alignment: center;
-                                width: 80px;
+                            VerticalLayout {
+                                alignment: center;
+                                width: 140px;
+                                Text {
+                                    text: "📷 Webcam:";
+                                    font-size: 11px;
+                                    font-weight: 700;
+                                    color: #8c96b5;
+                                }
+                                Text {
+                                    text: root.camera-model-str;
+                                    font-size: 9px;
+                                    color: #5c6685;
+                                    overflow: elide;
+                                }
                             }
 
                             // Current Status Badge
                             Rectangle {
                                 height: 24px;
                                 border-radius: 6px;
-                                background: root.cam-enabled ? #122b1f : #381a1a;
+                                background: !root.has-camera ? #2b2312 : (root.cam-enabled ? #122b1f : #381a1a);
                                 border-width: 1px;
-                                border-color: root.cam-enabled ? #00e676 : #ff5252;
+                                border-color: !root.has-camera ? #ffab00 : (root.cam-enabled ? #00e676 : #ff5252);
                                 y: (parent.height - self.height) / 2;
                                 HorizontalLayout {
                                     padding-left: 8px; padding-right: 8px;
                                     alignment: center;
                                     Text {
-                                        text: root.cam-enabled ? "🟢 Active (Available)" : "🛡️ Hard Killed (0W)";
+                                        text: !root.has-camera ? "⚠️ No Webcam" : (root.cam-enabled ? "🟢 Active (Available)" : "🛡️ Hard Killed (0W)");
                                         font-size: 10px;
                                         font-weight: 700;
-                                        color: root.cam-enabled ? #00e676 : #ff5252;
+                                        color: !root.has-camera ? #ffab00 : (root.cam-enabled ? #00e676 : #ff5252);
                                         vertical-alignment: center;
                                     }
                                 }
@@ -673,48 +734,62 @@ export component PermissionManagerWindow inherits Window {
 
                             Rectangle { } // Spacer
 
-                            ActionButton {
+                            if root.has-camera: ActionButton {
                                 text: root.cam-enabled ? "🟢 Enabled (Live)" : "Enable";
                                 is_active: root.cam-enabled;
                                 active_color: #00e676;
                                 clicked => { root.toggle-hardware-sensor("camera"); }
                             }
-                            ActionButton {
+                            if root.has-camera: ActionButton {
                                 text: !root.cam-enabled ? "🛡️ Hard Kill (0W) (Live)" : "Hard Kill (0W)";
                                 is_active: !root.cam-enabled;
                                 active_color: #ff5252;
                                 clicked => { root.toggle-hardware-sensor("camera"); }
+                            }
+                            if !root.has-camera: ActionButton {
+                                text: "Not Present";
+                                is_active: false;
+                                active_color: #5c6685;
+                                clicked => { }
                             }
                         }
 
                         // Location
                         HorizontalLayout {
                             spacing: 8px;
-                            Text {
-                                text: "📍 Location:";
-                                font-size: 11px;
-                                font-weight: 700;
-                                color: #8c96b5;
-                                vertical-alignment: center;
-                                width: 80px;
+                            VerticalLayout {
+                                alignment: center;
+                                width: 140px;
+                                Text {
+                                    text: "📍 Location:";
+                                    font-size: 11px;
+                                    font-weight: 700;
+                                    color: #8c96b5;
+                                }
+                                Text {
+                                    text: root.location-status-str;
+                                    font-size: 9px;
+                                    color: #5c6685;
+                                    overflow: elide;
+                                }
                             }
 
                             // Current Status Badge
                             Rectangle {
                                 height: 24px;
                                 border-radius: 6px;
-                                background: root.loc-enabled ? #122b1f : #381a1a;
+                                background: !root.has-location ? #2b2312 : (root.loc-enabled ? #122b1f : #381a1a);
                                 border-width: 1px;
-                                border-color: root.loc-enabled ? #00e676 : #ff5252;
+                                border-color: !root.has-location ? #ffab00 : (root.loc-enabled ? #00e676 : #ff5252);
                                 y: (parent.height - self.height) / 2;
                                 HorizontalLayout {
                                     padding-left: 8px; padding-right: 8px;
                                     alignment: center;
                                     Text {
-                                        text: root.loc-enabled ? "🌐 Allowed (Active)" : "🛑 Blocked (Off)";
+                                        text: !root.has-location ? "⚠️ Location Inactive" : (root.loc-enabled ? "🌐 Allowed (Active)" : "🛑 Blocked (Off)");
                                         font-size: 10px;
                                         font-weight: 700;
-                                        color: root.loc-enabled ? #00e676 : #ff5252;
+                                        color: !root.has-location ? #ffab00 : (root.loc-enabled ? #00e676 : #ff5252);
                                         vertical-alignment: center;
                                     }
                                 }
@@ -722,30 +797,44 @@ export component PermissionManagerWindow inherits Window {
 
                             Rectangle { } // Spacer
 
-                            ActionButton {
+                            if root.has-location: ActionButton {
                                 text: root.loc-enabled ? "🌐 Allowed (Live)" : "Allow";
                                 is_active: root.loc-enabled;
                                 active_color: #00e676;
                                 clicked => { root.toggle-hardware-sensor("location"); }
                             }
-                            ActionButton {
+                            if root.has-location: ActionButton {
                                 text: !root.loc-enabled ? "🛑 Blocked (Live)" : "Block (0W)";
                                 is_active: !root.loc-enabled;
                                 active_color: #ff5252;
                                 clicked => { root.toggle-hardware-sensor("location"); }
+                            }
+                            if !root.has-location: ActionButton {
+                                text: "Not Present";
+                                is_active: false;
+                                active_color: #5c6685;
+                                clicked => { }
                             }
                         }
 
                         // ScreenCast
                         HorizontalLayout {
                             spacing: 8px;
-                            Text {
-                                text: "🖥️ Screen:";
-                                font-size: 11px;
-                                font-weight: 700;
-                                color: #8c96b5;
-                                vertical-alignment: center;
-                                width: 80px;
+                            VerticalLayout {
+                                alignment: center;
+                                width: 140px;
+                                Text {
+                                    text: "🖥️ Screen:";
+                                    font-size: 11px;
+                                    font-weight: 700;
+                                    color: #8c96b5;
+                                }
+                                Text {
+                                    text: root.screencast-backend-str;
+                                    font-size: 9px;
+                                    color: #5c6685;
+                                    overflow: elide;
+                                }
                             }
 
                             // Current Status Badge
@@ -775,13 +864,13 @@ export component PermissionManagerWindow inherits Window {
                                 text: root.screen-enabled ? "🖥️ Allowed (Live)" : "Allow";
                                 is_active: root.screen-enabled;
                                 active_color: #00e676;
-                                clicked => { root.toggle-hardware-sensor("screen"); }
+                                clicked => { root.toggle-hardware-sensor("screencast"); }
                             }
                             ActionButton {
                                 text: !root.screen-enabled ? "🛑 Blocked (Live)" : "Block";
                                 is_active: !root.screen-enabled;
                                 active_color: #ff5252;
-                                clicked => { root.toggle-hardware-sensor("screen"); }
+                                clicked => { root.toggle-hardware-sensor("screencast"); }
                             }
                         }
                     }
