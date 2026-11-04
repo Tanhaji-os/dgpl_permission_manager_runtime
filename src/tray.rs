@@ -36,22 +36,57 @@ impl PrivacyTray {
         let mut cmd = Command::new(exe);
         cmd.arg("manage");
 
-        // Forward graphical environment
-        if let Ok(disp) = std::env::var("DISPLAY") {
-            cmd.env("DISPLAY", disp);
-        } else {
-            cmd.env("DISPLAY", ":1");
-        }
+        // Forward graphical environment with robust socket & display auto-discovery
+        let uid = unsafe { libc::getuid() };
+        let runtime_dir = match std::env::var("XDG_RUNTIME_DIR") {
+            Ok(r) if !r.contains('{') => r,
+            _ => format!("/run/user/{}", uid),
+        };
+        cmd.env("XDG_RUNTIME_DIR", &runtime_dir);
+
+        // 1. Wayland display detection: verify socket actually exists on disk
+        let mut wayland_found = false;
         if let Ok(wdisp) = std::env::var("WAYLAND_DISPLAY") {
-            cmd.env("WAYLAND_DISPLAY", wdisp);
-        } else {
-            cmd.env("WAYLAND_DISPLAY", "wayland-0");
+            if !wdisp.contains('{') && std::path::Path::new(&runtime_dir).join(&wdisp).exists() {
+                cmd.env("WAYLAND_DISPLAY", &wdisp);
+                wayland_found = true;
+            }
         }
-        if let Ok(xdir) = std::env::var("XDG_RUNTIME_DIR") {
-            cmd.env("XDG_RUNTIME_DIR", xdir);
+        if !wayland_found {
+            // Scan for active wayland socket (wayland-0, wayland-1, etc.)
+            for i in 0..5 {
+                let candidate = format!("wayland-{}", i);
+                if std::path::Path::new(&runtime_dir).join(&candidate).exists() {
+                    cmd.env("WAYLAND_DISPLAY", &candidate);
+                    break;
+                }
+            }
+        }
+
+        // 2. X11 display detection
+        if let Ok(disp) = std::env::var("DISPLAY") {
+            if !disp.contains('{') {
+                cmd.env("DISPLAY", &disp);
+            } else if std::path::Path::new("/tmp/.X11-unix/X1").exists() {
+                cmd.env("DISPLAY", ":1");
+            } else if std::path::Path::new("/tmp/.X11-unix/X0").exists() {
+                cmd.env("DISPLAY", ":0");
+            }
+        } else if std::path::Path::new("/tmp/.X11-unix/X1").exists() {
+            cmd.env("DISPLAY", ":1");
+        } else if std::path::Path::new("/tmp/.X11-unix/X0").exists() {
+            cmd.env("DISPLAY", ":0");
+        }
+
+        // 3. Desktop hint
+        if let Ok(desktop) = std::env::var("XDG_CURRENT_DESKTOP") {
+            if !desktop.contains('{') {
+                cmd.env("XDG_CURRENT_DESKTOP", desktop);
+            } else {
+                cmd.env("XDG_CURRENT_DESKTOP", "KDE");
+            }
         } else {
-            let uid = unsafe { libc::getuid() };
-            cmd.env("XDG_RUNTIME_DIR", format!("/run/user/{}", uid));
+            cmd.env("XDG_CURRENT_DESKTOP", "KDE");
         }
 
         match cmd.spawn() {

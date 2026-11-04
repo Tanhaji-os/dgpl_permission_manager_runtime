@@ -216,9 +216,6 @@ ExecStart=$INSTALL_BIN_DIR/$BIN_NAME daemon
 Restart=always
 RestartSec=3
 Environment=PATH=$INSTALL_BIN_DIR:/usr/bin:/bin
-Environment=XDG_CURRENT_DESKTOP=%E{XDG_CURRENT_DESKTOP}
-Environment=WAYLAND_DISPLAY=%E{WAYLAND_DISPLAY}
-Environment=DISPLAY=%E{DISPLAY}
 
 [Install]
 WantedBy=graphical-session.target default.target

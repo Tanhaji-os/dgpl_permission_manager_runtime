@@ -8,7 +8,20 @@ pub struct ManagerDialog;
 
 impl ManagerDialog {
     pub fn show(engine: PermissionEngine) {
-        let window = PermissionManagerWindow::new().unwrap();
+        let window = match PermissionManagerWindow::new() {
+            Ok(w) => w,
+            Err(e) => {
+                eprintln!("⚠️ Slint backend init error ({:?}). Attempting X11 fallback...", e);
+                std::env::remove_var("WAYLAND_DISPLAY");
+                match PermissionManagerWindow::new() {
+                    Ok(w) => w,
+                    Err(e2) => {
+                        eprintln!("❌ Failed to initialize Slint UI backend: {:?}", e2);
+                        return;
+                    }
+                }
+            }
+        };
         Self::refresh_state(&window, &engine);
 
         // Hardware Sensor Toggle Callback
