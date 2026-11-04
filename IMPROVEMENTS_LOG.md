@@ -21,9 +21,10 @@
    - Expanded `AppPermissionItem` to include `loc-*` and `screen-*` fields.
    - Added `📍 Loc:` and `🖥️ Screen:` rows to every app card with status pills (`While Using`, `Always`, `Ask`, `Deny`) and action buttons.
    - Connected callbacks to `root.set-app-sensor-perm(app.app-id, "location" | "screencast", mode)`.
-2. **Unconfigured State Clarity (`src/manager_ui.rs`)**:
-   - Unset permissions now produce `(false, false, false, false)` boolean flags, leaving all 4 buttons unselected.
-   - Status badge explicitly displays `Current: Not Configured (Prompt on Access)` in neutral styling.
+2. **Universal 'Ask Every Time' Default for All New Apps (`src/manager_ui.rs` & `src/cli.rs`)**:
+   - All newly registered apps and unconfigured sensors now strictly default to `PermissionState::AskEveryTime`.
+   - The Slint UI highlights `? Ask (Active)` in amber gold (`#ffab00`) by default and shows `Current: Ask every time (Default)`.
+   - CLI `dgpl-perm apps` enumerates all 4 sensors (`Microphone`, `Camera`, `Location`, `ScreenCast`) for every app, clearly distinguishing explicit configurations from `Ask every time (Default)`.
 3. **Dual-Loop Direct Device Scanner (`src/daemon.rs`)**:
    - Implemented a 1000ms periodic direct device fallback scan alongside PipeWire scanning.
    - Guarantees that any direct hardware open of `/dev/video*` or `/dev/snd/pcm*c` is caught, frozen with `SIGSTOP`, and evaluated against SQLite even if inotify fails.

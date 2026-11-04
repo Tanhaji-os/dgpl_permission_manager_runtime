@@ -350,9 +350,21 @@ impl CliHandler {
             println!("   Ledger Key: {}", app_key);
             println!("   Last Updated: {}", rec.updated_at_ist);
 
-            for (sensor, state) in &rec.permissions {
-                let badge = state.status_badge(now);
-                let last_used_str = if let Some(meta) = rec.last_used.get(sensor) {
+            let all_sensors = [
+                SensorType::Microphone,
+                SensorType::Camera,
+                SensorType::Location,
+                SensorType::ScreenCast,
+            ];
+
+            for sensor in all_sensors {
+                let (badge, is_default) = if let Some(state) = rec.permissions.get(&sensor) {
+                    (state.status_badge(now), false)
+                } else {
+                    ("Ask every time (Default)".to_string(), true)
+                };
+
+                let last_used_str = if let Some(meta) = rec.last_used.get(&sensor) {
                     format!("🕒 Last accessed: {} (Total: {} times, {}s)",
                         meta.relative_time_string(now),
                         meta.total_access_count,
@@ -362,7 +374,8 @@ impl CliHandler {
                     "🕒 Last accessed: Never used".to_string()
                 };
 
-                println!("     {} {:<12} -> \x1b[36m{}\x1b[0m | {}", sensor.icon(), sensor.to_string(), badge, last_used_str);
+                let badge_color = if is_default { "\x1b[33m" } else { "\x1b[36m" };
+                println!("     {} {:<12} -> {}{}\x1b[0m | {}", sensor.icon(), sensor.to_string(), badge_color, badge, last_used_str);
             }
         }
         println!("════════════════════════════════════════════════════════════════");

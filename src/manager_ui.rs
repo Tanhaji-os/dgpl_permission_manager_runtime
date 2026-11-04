@@ -183,89 +183,22 @@ impl ManagerDialog {
             let loc_perm = rec.permissions.get(&SensorType::Location);
             let screen_perm = rec.permissions.get(&SensorType::ScreenCast);
 
-            let (mic_is_while_using, mic_is_always, mic_is_ask_everytime, mic_is_denied) = match mic_perm {
-                Some(PermissionState::WhileUsingApp) => (true, false, false, false),
-                Some(PermissionState::AllowAlways) => (false, true, false, false),
-                Some(PermissionState::AskEveryTime) => (false, false, true, false),
-                Some(PermissionState::Denied) => (false, false, false, true),
-                Some(PermissionState::OneTime { .. }) => (false, false, false, false),
-                None => (false, false, false, false),
+            // Default unconfigured/new sensors to AskEveryTime with (Active) amber highlight
+            let resolve_perm_ui = |perm: Option<&PermissionState>| -> (bool, bool, bool, bool, String) {
+                match perm {
+                    Some(PermissionState::WhileUsingApp) => (true, false, false, false, "While using app".to_string()),
+                    Some(PermissionState::AllowAlways) => (false, true, false, false, "Allow always".to_string()),
+                    Some(PermissionState::AskEveryTime) => (false, false, true, false, "Ask every time".to_string()),
+                    Some(PermissionState::Denied) => (false, false, false, true, "Blocked / Denied".to_string()),
+                    Some(PermissionState::OneTime { .. }) => (false, false, true, false, "Only this time (Ask next time)".to_string()),
+                    None => (false, false, true, false, "Ask every time (Default)".to_string()),
+                }
             };
 
-            let (cam_is_while_using, cam_is_always, cam_is_ask_everytime, cam_is_denied) = match cam_perm {
-                Some(PermissionState::WhileUsingApp) => (true, false, false, false),
-                Some(PermissionState::AllowAlways) => (false, true, false, false),
-                Some(PermissionState::AskEveryTime) => (false, false, true, false),
-                Some(PermissionState::Denied) => (false, false, false, true),
-                Some(PermissionState::OneTime { .. }) => (false, false, false, false),
-                None => (false, false, false, false),
-            };
-
-            let (loc_is_while_using, loc_is_always, loc_is_ask_everytime, loc_is_denied) = match loc_perm {
-                Some(PermissionState::WhileUsingApp) => (true, false, false, false),
-                Some(PermissionState::AllowAlways) => (false, true, false, false),
-                Some(PermissionState::AskEveryTime) => (false, false, true, false),
-                Some(PermissionState::Denied) => (false, false, false, true),
-                Some(PermissionState::OneTime { .. }) => (false, false, false, false),
-                None => (false, false, false, false),
-            };
-
-            let (screen_is_while_using, screen_is_always, screen_is_ask_everytime, screen_is_denied) = match screen_perm {
-                Some(PermissionState::WhileUsingApp) => (true, false, false, false),
-                Some(PermissionState::AllowAlways) => (false, true, false, false),
-                Some(PermissionState::AskEveryTime) => (false, false, true, false),
-                Some(PermissionState::Denied) => (false, false, false, true),
-                Some(PermissionState::OneTime { .. }) => (false, false, false, false),
-                None => (false, false, false, false),
-            };
-
-            let mic_status_text = if mic_is_while_using {
-                "While using app".to_string()
-            } else if mic_is_always {
-                "Allow always".to_string()
-            } else if mic_is_ask_everytime {
-                "Ask every time".to_string()
-            } else if mic_is_denied {
-                "Blocked / Denied".to_string()
-            } else {
-                "Not Configured (Prompt on Access)".to_string()
-            };
-
-            let cam_status_text = if cam_is_while_using {
-                "While using app".to_string()
-            } else if cam_is_always {
-                "Allow always".to_string()
-            } else if cam_is_ask_everytime {
-                "Ask every time".to_string()
-            } else if cam_is_denied {
-                "Blocked / Denied".to_string()
-            } else {
-                "Not Configured (Prompt on Access)".to_string()
-            };
-
-            let loc_status_text = if loc_is_while_using {
-                "While using app".to_string()
-            } else if loc_is_always {
-                "Allow always".to_string()
-            } else if loc_is_ask_everytime {
-                "Ask every time".to_string()
-            } else if loc_is_denied {
-                "Blocked / Denied".to_string()
-            } else {
-                "Not Configured (Prompt on Access)".to_string()
-            };
-
-            let screen_status_text = if screen_is_while_using {
-                "While using app".to_string()
-            } else if screen_is_always {
-                "Allow always".to_string()
-            } else if screen_is_ask_everytime {
-                "Ask every time".to_string()
-            } else if screen_is_denied {
-                "Blocked / Denied".to_string()
-            } else {
-                "Not Configured (Prompt on Access)".to_string()
-            };
+            let (mic_is_while_using, mic_is_always, mic_is_ask_everytime, mic_is_denied, mic_status_text) = resolve_perm_ui(mic_perm);
+            let (cam_is_while_using, cam_is_always, cam_is_ask_everytime, cam_is_denied, cam_status_text) = resolve_perm_ui(cam_perm);
+            let (loc_is_while_using, loc_is_always, loc_is_ask_everytime, loc_is_denied, loc_status_text) = resolve_perm_ui(loc_perm);
+            let (screen_is_while_using, screen_is_always, screen_is_ask_everytime, screen_is_denied, screen_status_text) = resolve_perm_ui(screen_perm);
 
             let binary_name = std::path::Path::new(&rec.exe_path)
                 .file_name()
