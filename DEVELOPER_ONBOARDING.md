@@ -127,3 +127,17 @@ cargo test
 - **Wayland (wlroots: Hyprland, Sway)**: Uses Waybar or tray host via StatusNotifierItem protocol.
 - **X11**: Fully supported via Slint software or OpenGL renderer and X11 tray.
 - **Audio Server**: Optimized for PipeWire (`WirePlumber`). Falls back gracefully on PulseAudio systems.
+
+---
+
+## 🔧 7. Troubleshooting & Engineering Invariants (`DGPL-LAW-DESK-001`)
+
+### 1. Tray Icon Not Showing at System Boot:
+- **Cause**: In early user sessions, `systemd --user` units start before `plasmashell` exports `org.kde.StatusNotifierWatcher` on D-Bus.
+- **Invariant**: The tray daemon uses `tray.assume_sni_available(true).spawn()` inside a resilient background thread. If the watcher is absent at startup, it continues retrying every 1.5s until the panel is ready, without blocking the daemon engine.
+
+### 2. Display Environment Forwarding (`WAYLAND_DISPLAY` / `DISPLAY`):
+- **Specifier Boundary**: Never define `Environment=WAYLAND_DISPLAY=%E{WAYLAND_DISPLAY}` in systemd units. `%E` expands to `~/.config`, corrupting the path to `/home/user/.config{WAYLAND_DISPLAY}`.
+- **Auto-Discovery Invariant**: `src/tray.rs` dynamically inspects `/run/user/<uid>/` for active Wayland sockets (`wayland-0` .. `wayland-4`) and `/tmp/.X11-unix/` for X11 displays, ensuring spawned GUI windows attach correctly.
+- **Failover Invariant**: `src/manager_ui.rs` traps Slint `PlatformError`; if Wayland fails, it unsets `WAYLAND_DISPLAY` and retries against X11 automatically.
+
