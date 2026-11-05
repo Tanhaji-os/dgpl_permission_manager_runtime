@@ -1,6 +1,6 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
+use std::sync::{mpsc, Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use dgpl_permission_manager_core::types::{AccessDecision, AppIdentity, SensorStatus, SensorType};
@@ -9,6 +9,32 @@ use dgpl_permission_manager_core::{
     PipeWireBroker, SensorHardwareController,
 };
 use crate::prompt_ui::{PromptDialog, UserPromptChoice};
+
+#[derive(Debug, Clone)]
+enum PromptTask {
+    PipeWireAppPermission {
+        app: AppIdentity,
+        sensor: SensorType,
+        node_id: u32,
+    },
+    PipeWireSensorEnable {
+        app: AppIdentity,
+        sensor: SensorType,
+        node_id: u32,
+    },
+    DirectDeviceAppPermission {
+        app: AppIdentity,
+        sensor: SensorType,
+        dev: DirectDeviceAccess,
+        fake_node_id: u32,
+    },
+    DirectDeviceSensorEnable {
+        app: AppIdentity,
+        sensor: SensorType,
+        dev: DirectDeviceAccess,
+        fake_node_id: u32,
+    },
+}
 
 pub struct PermissionDaemon {
     engine: PermissionEngine,
@@ -46,7 +72,165 @@ impl PermissionDaemon {
         }
 
         let mut seen_pw_nodes: HashSet<u32> = HashSet::new();
-        let mut active_direct_devices: HashMap<u32, (u32, SensorType)> = HashMap::new();
+        let active_direct_devices: Arc<Mutex<HashMap<u32, (u32, SensorType)>>> = Arc::new(Mutex::new(HashMap::new()));
+        let pending_prompts: Arc<Mutex<HashSet<(u32, SensorType)>>> = Arc::new(Mutex::new(HashSet::new()));
+
+        let (prompt_tx, prompt_rx) = mpsc::channel::<PromptTask>();
+
+        // Spawn dedicated background prompt worker thread (completely decouples Slint UI event loop from daemon loop)
+        {
+            let engine = self.engine.clone();
+            let pending_prompts = pending_prompts.clone();
+            let active_direct_devices = active_direct_devices.clone();
+            let running = self.running.clone();
+
+            std::thread::spawn(move || {
+                while running.load(Ordering::SeqCst) {
+                    let task = match prompt_rx.recv_timeout(Duration::from_millis(500)) {
+                        Ok(t) => t,
+                        Err(mpsc::RecvTimeoutError::Timeout) => continue,
+                        Err(mpsc::RecvTimeoutError::Disconnected) => break,
+                    };
+
+                    match task {
+                        PromptTask::PipeWireAppPermission { app, sensor, node_id } => {
+                            let last_used_text = if let Some(meta) = engine.get_app_last_used(&app.app_id, sensor) {
+                                format!("Last accessed: {}", meta.relative_time_string(chrono::Local::now().timestamp()))
+                            } else {
+                                "Last accessed: Never used".to_string()
+                            };
+
+                            let choice = PromptDialog::show_app_permission_prompt(&app, sensor, &last_used_text);
+                            match choice {
+                                UserPromptChoice::WhileUsingApp => {
+                                    engine.grant_while_using(app.pid, sensor);
+                                    let _ = PipeWireBroker::mute_stream_node(node_id, false);
+                                    if sensor == SensorType::Microphone && SensorHardwareController::is_microphone_muted() {
+                                        let _ = SensorHardwareController::set_microphone_state(true);
+                                    }
+                                    engine.record_stream_start(node_id, app.pid, sensor, "While using app");
+                                    println!("✅ Granted 'While using app' permission for {} to App [{}] ({})", sensor, app.app_id, app.display_name);
+                                }
+                                UserPromptChoice::OnlyThisTime => {
+                                    let _ = engine.grant_one_time(app.pid, sensor, 3600);
+                                    let _ = PipeWireBroker::mute_stream_node(node_id, false);
+                                    if sensor == SensorType::Microphone && SensorHardwareController::is_microphone_muted() {
+                                        let _ = SensorHardwareController::set_microphone_state(true);
+                                    }
+                                    engine.record_stream_start(node_id, app.pid, sensor, "Only this time");
+                                    println!("✅ Granted 'Only this time' permission for {} to App [{}] ({})", sensor, app.app_id, app.display_name);
+                                }
+                                UserPromptChoice::DontAllow | UserPromptChoice::Dismissed | _ => {
+                                    engine.deny(app.pid, sensor);
+                                    let _ = PipeWireBroker::mute_stream_node(node_id, true);
+                                    println!("⛔ Denied permission for {} to App [{}] ({})", sensor, app.app_id, app.display_name);
+                                }
+                            }
+                            pending_prompts.lock().unwrap().remove(&(app.pid, sensor));
+                        }
+                        PromptTask::PipeWireSensorEnable { app, sensor, node_id } => {
+                            let last_used_text = if let Some(meta) = engine.get_app_last_used(&app.app_id, sensor) {
+                                format!("Last accessed: {}", meta.relative_time_string(chrono::Local::now().timestamp()))
+                            } else {
+                                "Last accessed: Never used".to_string()
+                            };
+
+                            let choice = PromptDialog::show_sensor_disabled_prompt(&app, sensor, &last_used_text);
+                            match choice {
+                                UserPromptChoice::TurnOnAlways => {
+                                    let _ = engine.set_sensor_hardware(sensor, SensorStatus::Enabled);
+                                    engine.grant_while_using(app.pid, sensor);
+                                    let _ = PipeWireBroker::mute_stream_node(node_id, false);
+                                    if sensor == SensorType::Microphone && SensorHardwareController::is_microphone_muted() {
+                                        let _ = SensorHardwareController::set_microphone_state(true);
+                                    }
+                                    engine.record_stream_start(node_id, app.pid, sensor, "Sensor Enabled Always");
+                                    println!("✅ Turned on {} hardware always for App [{}] ({})", sensor, app.app_id, app.display_name);
+                                }
+                                UserPromptChoice::TurnOnOnce => {
+                                    let _ = engine.set_sensor_hardware_this_time(sensor, SensorStatus::Enabled);
+                                    let _ = engine.grant_one_time(app.pid, sensor, 3600);
+                                    let _ = PipeWireBroker::mute_stream_node(node_id, false);
+                                    if sensor == SensorType::Microphone && SensorHardwareController::is_microphone_muted() {
+                                        let _ = SensorHardwareController::set_microphone_state(true);
+                                    }
+                                    engine.record_stream_start(node_id, app.pid, sensor, "Enabled this time / One-time");
+                                    println!("✅ Turned on {} hardware this time for App [{}] ({})", sensor, app.app_id, app.display_name);
+                                }
+                                UserPromptChoice::KeepOff | UserPromptChoice::Dismissed | _ => {
+                                    let _ = PipeWireBroker::mute_stream_node(node_id, true);
+                                    println!("🛡️ Kept {} hardware disabled for App [{}] ({})", sensor, app.app_id, app.display_name);
+                                }
+                            }
+                            pending_prompts.lock().unwrap().remove(&(app.pid, sensor));
+                        }
+                        PromptTask::DirectDeviceAppPermission { app, sensor, dev, fake_node_id } => {
+                            let last_used_text = if let Some(meta) = engine.get_app_last_used(&app.app_id, sensor) {
+                                format!("Last accessed: {}", meta.relative_time_string(chrono::Local::now().timestamp()))
+                            } else {
+                                "Last accessed: Never used".to_string()
+                            };
+
+                            let choice = PromptDialog::show_app_permission_prompt(&app, sensor, &last_used_text);
+                            match choice {
+                                UserPromptChoice::WhileUsingApp => {
+                                    engine.grant_while_using(dev.pid, sensor);
+                                    engine.record_stream_start(fake_node_id, dev.pid, dev.sensor, "While using app (Direct Device)");
+                                    DirectDeviceInterceptor::unfreeze_pid(dev.pid);
+                                    active_direct_devices.lock().unwrap().insert(fake_node_id, (dev.pid, dev.sensor));
+                                    println!("✅ Direct device access granted (While using app) for App [{}] ({})", app.app_id, app.display_name);
+                                }
+                                UserPromptChoice::OnlyThisTime => {
+                                    let _ = engine.grant_one_time(dev.pid, sensor, 3600);
+                                    engine.record_stream_start(fake_node_id, dev.pid, dev.sensor, "Only this time (Direct Device)");
+                                    DirectDeviceInterceptor::unfreeze_pid(dev.pid);
+                                    active_direct_devices.lock().unwrap().insert(fake_node_id, (dev.pid, dev.sensor));
+                                    println!("✅ Direct device access granted (Only this time) for App [{}] ({})", app.app_id, app.display_name);
+                                }
+                                UserPromptChoice::DontAllow | UserPromptChoice::Dismissed | _ => {
+                                    engine.deny(dev.pid, sensor);
+                                    DirectDeviceInterceptor::terminate_pid(dev.pid);
+                                    println!("⛔ Direct device access denied for App [{}] ({})", app.app_id, app.display_name);
+                                }
+                            }
+                            pending_prompts.lock().unwrap().remove(&(dev.pid, sensor));
+                        }
+                        PromptTask::DirectDeviceSensorEnable { app, sensor, dev, fake_node_id } => {
+                            let last_used_text = if let Some(meta) = engine.get_app_last_used(&app.app_id, sensor) {
+                                format!("Last accessed: {}", meta.relative_time_string(chrono::Local::now().timestamp()))
+                            } else {
+                                "Last accessed: Never used".to_string()
+                            };
+
+                            let choice = PromptDialog::show_sensor_disabled_prompt(&app, sensor, &last_used_text);
+                            match choice {
+                                UserPromptChoice::TurnOnAlways => {
+                                    let _ = engine.set_sensor_hardware(sensor, SensorStatus::Enabled);
+                                    engine.grant_while_using(dev.pid, sensor);
+                                    engine.record_stream_start(fake_node_id, dev.pid, dev.sensor, "Sensor Enabled Always (Direct Device)");
+                                    DirectDeviceInterceptor::unfreeze_pid(dev.pid);
+                                    active_direct_devices.lock().unwrap().insert(fake_node_id, (dev.pid, dev.sensor));
+                                    println!("✅ Turned on {} hardware always for direct device access by App [{}] ({})", sensor, app.app_id, app.display_name);
+                                }
+                                UserPromptChoice::TurnOnOnce => {
+                                    let _ = engine.set_sensor_hardware_this_time(sensor, SensorStatus::Enabled);
+                                    let _ = engine.grant_one_time(dev.pid, sensor, 3600);
+                                    engine.record_stream_start(fake_node_id, dev.pid, dev.sensor, "Enabled this time / One-time (Direct Device)");
+                                    DirectDeviceInterceptor::unfreeze_pid(dev.pid);
+                                    active_direct_devices.lock().unwrap().insert(fake_node_id, (dev.pid, dev.sensor));
+                                    println!("✅ Turned on {} hardware this time for direct device access by App [{}] ({})", sensor, app.app_id, app.display_name);
+                                }
+                                UserPromptChoice::KeepOff | UserPromptChoice::Dismissed | _ => {
+                                    DirectDeviceInterceptor::terminate_pid(dev.pid);
+                                    println!("🛡️ Kept {} hardware disabled for direct device access by App [{}] ({})", sensor, app.app_id, app.display_name);
+                                }
+                            }
+                            pending_prompts.lock().unwrap().remove(&(dev.pid, sensor));
+                        }
+                    }
+                }
+            });
+        }
 
         let mut last_pw_scan = Instant::now() - Duration::from_secs(10);
         let mut last_direct_scan = Instant::now() - Duration::from_secs(10);
@@ -54,41 +238,63 @@ impl PermissionDaemon {
         let mut initial_scan = true;
 
         while self.running.load(Ordering::SeqCst) {
+            let has_active_streams = !seen_pw_nodes.is_empty();
+            let has_active_direct = !active_direct_devices.lock().unwrap().is_empty();
+            let is_busy = has_active_streams || has_active_direct;
+
+            let poll_ms = if is_busy { 500 } else { 3000 };
+
             // 1. Kernel inotify event wait on /dev/video* and /dev/snd/pcm*c
-            // Blocks in kernel poll() consuming 0.0% CPU when no device open occurs.
+            // Blocks efficiently in kernel poll() consuming 0.0% CPU when no device open occurs.
             let device_event_triggered = if let Some(ref mut w) = watcher {
-                w.poll_open_event(250)
+                w.poll_open_event(poll_ms)
             } else {
-                std::thread::sleep(Duration::from_millis(250));
+                std::thread::sleep(Duration::from_millis(poll_ms as u64));
                 false
             };
 
             let now = Instant::now();
+            let pw_interval = if is_busy {
+                Duration::from_millis(1000)
+            } else {
+                Duration::from_millis(30000) // 30s gentle heartbeat when completely idle
+            };
+            let direct_interval = if is_busy {
+                Duration::from_millis(1000)
+            } else {
+                Duration::from_millis(60000) // 60s fallback heartbeat (inotify catches all live device opens in <1ms)
+            };
+
             let should_direct_scan = initial_scan
                 || device_event_triggered
-                || last_direct_scan.elapsed() >= Duration::from_millis(1000);
+                || last_direct_scan.elapsed() >= direct_interval;
 
-            // On initial startup, inotify open/creation event, or periodic 1000ms fallback: scan direct devices
+            // On initial startup, inotify open/creation event, or periodic fallback: scan direct devices
             if should_direct_scan {
                 last_direct_scan = now;
                 let direct_accesses = DirectDeviceInterceptor::scan_direct_device_accesses();
                 for dev in &direct_accesses {
                     let fake_node_id = 1_000_000 + dev.pid;
-                    if !active_direct_devices.contains_key(&fake_node_id) {
-                        self.handle_direct_device_access(dev, fake_node_id, &mut active_direct_devices);
+                    let already_active = active_direct_devices.lock().unwrap().contains_key(&fake_node_id);
+                    if !already_active {
+                        self.handle_direct_device_access(dev, fake_node_id, &active_direct_devices, &prompt_tx, &pending_prompts);
                     }
                 }
             }
 
-            // 2. Throttled PipeWire scan (every 1000ms, not 100ms)
-            if initial_scan || last_pw_scan.elapsed() >= Duration::from_millis(1000) {
+            let should_pw_scan = initial_scan
+                || device_event_triggered
+                || last_pw_scan.elapsed() >= pw_interval;
+
+            // 2. Throttled PipeWire scan: triggered immediately by device inotify, or 30s when idle
+            if should_pw_scan {
                 last_pw_scan = Instant::now();
                 let active_streams = PipeWireBroker::scan_active_streams();
                 let current_pw_ids: HashSet<u32> = active_streams.iter().map(|s| s.node_id).collect();
 
                 for stream in &active_streams {
                     if !seen_pw_nodes.contains(&stream.node_id) {
-                        self.handle_pipewire_stream(stream, &mut seen_pw_nodes);
+                        self.handle_pipewire_stream(stream, &mut seen_pw_nodes, &prompt_tx, &pending_prompts);
                     }
                 }
 
@@ -110,13 +316,16 @@ impl PermissionDaemon {
 
                 // 3. Fast check for closed direct devices (only inspects active PIDs, zero whole-system /proc scan)
                 let mut dead_direct_ids = Vec::new();
-                for (&fake_node_id, &(pid, sensor)) in &active_direct_devices {
-                    if !DirectDeviceInterceptor::is_device_still_open_by_pid(pid, sensor) {
-                        dead_direct_ids.push(fake_node_id);
+                {
+                    let active_guard = active_direct_devices.lock().unwrap();
+                    for (&fake_node_id, &(pid, sensor)) in active_guard.iter() {
+                        if !DirectDeviceInterceptor::is_device_still_open_by_pid(pid, sensor) {
+                            dead_direct_ids.push(fake_node_id);
+                        }
                     }
                 }
                 for dead_node in dead_direct_ids {
-                    active_direct_devices.remove(&dead_node);
+                    active_direct_devices.lock().unwrap().remove(&dead_node);
                     if let Some(record) = self.engine.record_stream_end(dead_node) {
                         println!(
                             "⏹️ Direct device closed: Node {} | App [{}] ({}) finished {} access (Duration: {}s)",
@@ -146,6 +355,8 @@ impl PermissionDaemon {
         &self,
         stream: &dgpl_permission_manager_core::pipewire_broker::DetectedStream,
         seen_pw_nodes: &mut HashSet<u32>,
+        prompt_tx: &mpsc::Sender<PromptTask>,
+        pending_prompts: &Arc<Mutex<HashSet<(u32, SensorType)>>>,
     ) {
         let app = AppIdentity::from_pid(stream.pid);
         let decision = self.engine.evaluate_request(stream.pid, stream.sensor);
@@ -174,80 +385,34 @@ impl PermissionDaemon {
             }
             AccessDecision::NeedsSensorEnablePrompt { sensor, ref app } => {
                 let _ = PipeWireBroker::mute_stream_node(stream.node_id, true);
-                println!("⚠️ Sensor {:?} is turned off. App ID [{}] ({}) requested it.", sensor, app.app_id, app.display_name);
+                seen_pw_nodes.insert(stream.node_id);
 
-                let last_used_text = if let Some(meta) = self.engine.get_app_last_used(&app.app_id, sensor) {
-                    format!("Last accessed: {}", meta.relative_time_string(chrono::Local::now().timestamp()))
-                } else {
-                    "Last accessed: Never used".to_string()
-                };
-
-                let choice = PromptDialog::show_sensor_disabled_prompt(app, sensor, &last_used_text);
-                match choice {
-                    UserPromptChoice::TurnOnAlways => {
-                        let _ = self.engine.set_sensor_hardware(sensor, SensorStatus::Enabled);
-                        let _ = PipeWireBroker::mute_stream_node(stream.node_id, false);
-                        if sensor == SensorType::Microphone && SensorHardwareController::is_microphone_muted() {
-                            let _ = SensorHardwareController::set_microphone_state(true);
-                        }
-                        self.engine.record_stream_start(stream.node_id, stream.pid, stream.sensor, "Sensor Enabled Always");
-                        seen_pw_nodes.insert(stream.node_id);
-                    }
-                    UserPromptChoice::TurnOnOnce => {
-                        let _ = self.engine.set_sensor_hardware_this_time(sensor, SensorStatus::Enabled);
-                        let _ = self.engine.grant_one_time(stream.pid, sensor, 3600);
-                        let _ = PipeWireBroker::mute_stream_node(stream.node_id, false);
-                        if sensor == SensorType::Microphone && SensorHardwareController::is_microphone_muted() {
-                            let _ = SensorHardwareController::set_microphone_state(true);
-                        }
-                        self.engine.record_stream_start(stream.node_id, stream.pid, stream.sensor, "Enabled this time / One-time");
-                        seen_pw_nodes.insert(stream.node_id);
-                    }
-                    _ => {
-                        let _ = PipeWireBroker::mute_stream_node(stream.node_id, true);
-                        seen_pw_nodes.insert(stream.node_id);
-                    }
+                let key = (stream.pid, sensor);
+                let mut pending = pending_prompts.lock().unwrap();
+                if !pending.contains(&key) {
+                    pending.insert(key);
+                    let _ = prompt_tx.send(PromptTask::PipeWireSensorEnable {
+                        app: app.clone(),
+                        sensor,
+                        node_id: stream.node_id,
+                    });
+                    println!("⚠️ Sensor {:?} is turned off. Dispatched async prompt for App ID [{}] ({}).", sensor, app.app_id, app.display_name);
                 }
             }
             AccessDecision::NeedsAppPermissionPrompt { sensor, ref app } => {
                 let _ = PipeWireBroker::mute_stream_node(stream.node_id, true);
-                println!("🔍 Prompting user for {} permission: App ID [{}] ({})", sensor, app.app_id, app.display_name);
+                seen_pw_nodes.insert(stream.node_id);
 
-                let last_used_text = if let Some(meta) = self.engine.get_app_last_used(&app.app_id, sensor) {
-                    format!("Last accessed: {}", meta.relative_time_string(chrono::Local::now().timestamp()))
-                } else {
-                    "Last accessed: Never used".to_string()
-                };
-
-                let choice = PromptDialog::show_app_permission_prompt(app, sensor, &last_used_text);
-                match choice {
-                    UserPromptChoice::WhileUsingApp => {
-                        self.engine.grant_while_using(stream.pid, sensor);
-                        let _ = PipeWireBroker::mute_stream_node(stream.node_id, false);
-                        if sensor == SensorType::Microphone && SensorHardwareController::is_microphone_muted() {
-                            let _ = SensorHardwareController::set_microphone_state(true);
-                        }
-                        self.engine.record_stream_start(stream.node_id, stream.pid, stream.sensor, "While using app");
-                        seen_pw_nodes.insert(stream.node_id);
-                    }
-                    UserPromptChoice::OnlyThisTime => {
-                        self.engine.grant_one_time(stream.pid, sensor, 3600);
-                        let _ = PipeWireBroker::mute_stream_node(stream.node_id, false);
-                        if sensor == SensorType::Microphone && SensorHardwareController::is_microphone_muted() {
-                            let _ = SensorHardwareController::set_microphone_state(true);
-                        }
-                        self.engine.record_stream_start(stream.node_id, stream.pid, stream.sensor, "Only this time");
-                        seen_pw_nodes.insert(stream.node_id);
-                    }
-                    UserPromptChoice::DontAllow => {
-                        self.engine.deny(stream.pid, sensor);
-                        let _ = PipeWireBroker::mute_stream_node(stream.node_id, true);
-                        seen_pw_nodes.insert(stream.node_id);
-                    }
-                    _ => {
-                        let _ = PipeWireBroker::mute_stream_node(stream.node_id, true);
-                        seen_pw_nodes.insert(stream.node_id);
-                    }
+                let key = (stream.pid, sensor);
+                let mut pending = pending_prompts.lock().unwrap();
+                if !pending.contains(&key) {
+                    pending.insert(key);
+                    let _ = prompt_tx.send(PromptTask::PipeWireAppPermission {
+                        app: app.clone(),
+                        sensor,
+                        node_id: stream.node_id,
+                    });
+                    println!("🔍 Dispatched async {} permission prompt for App ID [{}] ({})", sensor, app.app_id, app.display_name);
                 }
             }
         }
@@ -257,7 +422,9 @@ impl PermissionDaemon {
         &self,
         dev: &DirectDeviceAccess,
         fake_node_id: u32,
-        active_direct_devices: &mut HashMap<u32, (u32, SensorType)>,
+        active_direct_devices: &Arc<Mutex<HashMap<u32, (u32, SensorType)>>>,
+        prompt_tx: &mpsc::Sender<PromptTask>,
+        pending_prompts: &Arc<Mutex<HashSet<(u32, SensorType)>>>,
     ) {
         let app = AppIdentity::from_pid(dev.pid);
         let decision = self.engine.evaluate_request(dev.pid, dev.sensor);
@@ -265,11 +432,11 @@ impl PermissionDaemon {
         match decision {
             AccessDecision::Allowed => {
                 self.engine.record_stream_start(fake_node_id, dev.pid, dev.sensor, "While using app / Always (Direct Device)");
-                active_direct_devices.insert(fake_node_id, (dev.pid, dev.sensor));
+                active_direct_devices.lock().unwrap().insert(fake_node_id, (dev.pid, dev.sensor));
             }
             AccessDecision::OneTimeAllowed { .. } => {
                 self.engine.record_stream_start(fake_node_id, dev.pid, dev.sensor, "Only this time (Direct Device)");
-                active_direct_devices.insert(fake_node_id, (dev.pid, dev.sensor));
+                active_direct_devices.lock().unwrap().insert(fake_node_id, (dev.pid, dev.sensor));
             }
             AccessDecision::Denied { ref reason } => {
                 DirectDeviceInterceptor::terminate_pid(dev.pid);
@@ -278,67 +445,35 @@ impl PermissionDaemon {
             AccessDecision::NeedsSensorEnablePrompt { sensor, ref app } => {
                 // Instant kernel freeze so zero frames/audio leak
                 DirectDeviceInterceptor::freeze_pid(dev.pid);
-                println!("⚠️ Sensor {:?} is turned off. Direct hardware [{}] opened by App ID [{}] ({}). Process FROZEN.", sensor, dev.device_path, app.app_id, app.display_name);
 
-                let last_used_text = if let Some(meta) = self.engine.get_app_last_used(&app.app_id, sensor) {
-                    format!("Last accessed: {}", meta.relative_time_string(chrono::Local::now().timestamp()))
-                } else {
-                    "Last accessed: Never used".to_string()
-                };
-
-                let choice = PromptDialog::show_sensor_disabled_prompt(app, sensor, &last_used_text);
-                match choice {
-                    UserPromptChoice::TurnOnAlways => {
-                        let _ = self.engine.set_sensor_hardware(sensor, SensorStatus::Enabled);
-                        self.engine.grant_while_using(dev.pid, sensor);
-                        self.engine.record_stream_start(fake_node_id, dev.pid, dev.sensor, "Sensor Enabled Always (Direct Device)");
-                        DirectDeviceInterceptor::unfreeze_pid(dev.pid);
-                        active_direct_devices.insert(fake_node_id, (dev.pid, dev.sensor));
-                    }
-                    UserPromptChoice::TurnOnOnce => {
-                        let _ = self.engine.set_sensor_hardware_this_time(sensor, SensorStatus::Enabled);
-                        let _ = self.engine.grant_one_time(dev.pid, sensor, 3600);
-                        self.engine.record_stream_start(fake_node_id, dev.pid, dev.sensor, "Enabled this time / One-time (Direct Device)");
-                        DirectDeviceInterceptor::unfreeze_pid(dev.pid);
-                        active_direct_devices.insert(fake_node_id, (dev.pid, dev.sensor));
-                    }
-                    _ => {
-                        DirectDeviceInterceptor::terminate_pid(dev.pid);
-                    }
+                let key = (dev.pid, sensor);
+                let mut pending = pending_prompts.lock().unwrap();
+                if !pending.contains(&key) {
+                    pending.insert(key);
+                    let _ = prompt_tx.send(PromptTask::DirectDeviceSensorEnable {
+                        app: app.clone(),
+                        sensor,
+                        dev: dev.clone(),
+                        fake_node_id,
+                    });
+                    println!("⚠️ Sensor {:?} is turned off. Process FROZEN. Dispatched async prompt for App ID [{}] ({}).", sensor, app.app_id, app.display_name);
                 }
             }
             AccessDecision::NeedsAppPermissionPrompt { sensor, ref app } => {
                 // Instant kernel freeze so zero frames/audio leak
                 DirectDeviceInterceptor::freeze_pid(dev.pid);
-                println!("🔍 Prompting user for {} permission: Direct hardware [{}] opened by App ID [{}] ({}). Process FROZEN.", sensor, dev.device_path, app.app_id, app.display_name);
 
-                let last_used_text = if let Some(meta) = self.engine.get_app_last_used(&app.app_id, sensor) {
-                    format!("Last accessed: {}", meta.relative_time_string(chrono::Local::now().timestamp()))
-                } else {
-                    "Last accessed: Never used".to_string()
-                };
-
-                let choice = PromptDialog::show_app_permission_prompt(app, sensor, &last_used_text);
-                match choice {
-                    UserPromptChoice::WhileUsingApp => {
-                        self.engine.grant_while_using(dev.pid, sensor);
-                        self.engine.record_stream_start(fake_node_id, dev.pid, dev.sensor, "While using app (Direct Device)");
-                        DirectDeviceInterceptor::unfreeze_pid(dev.pid);
-                        active_direct_devices.insert(fake_node_id, (dev.pid, dev.sensor));
-                    }
-                    UserPromptChoice::OnlyThisTime => {
-                        self.engine.grant_one_time(dev.pid, sensor, 3600);
-                        self.engine.record_stream_start(fake_node_id, dev.pid, dev.sensor, "Only this time (Direct Device)");
-                        DirectDeviceInterceptor::unfreeze_pid(dev.pid);
-                        active_direct_devices.insert(fake_node_id, (dev.pid, dev.sensor));
-                    }
-                    UserPromptChoice::DontAllow => {
-                        self.engine.deny(dev.pid, sensor);
-                        DirectDeviceInterceptor::terminate_pid(dev.pid);
-                    }
-                    _ => {
-                        DirectDeviceInterceptor::terminate_pid(dev.pid);
-                    }
+                let key = (dev.pid, sensor);
+                let mut pending = pending_prompts.lock().unwrap();
+                if !pending.contains(&key) {
+                    pending.insert(key);
+                    let _ = prompt_tx.send(PromptTask::DirectDeviceAppPermission {
+                        app: app.clone(),
+                        sensor,
+                        dev: dev.clone(),
+                        fake_node_id,
+                    });
+                    println!("🔍 Process FROZEN. Dispatched async {} permission prompt for App ID [{}] ({})", sensor, app.app_id, app.display_name);
                 }
             }
         }
