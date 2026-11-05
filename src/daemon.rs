@@ -305,7 +305,7 @@ impl PermissionDaemon {
 
         // Initialize & start Clipboard Privacy Shield & Sensitive Data Auto-Wipe Worker
         let wipe_timeout = self.engine.get_clipboard_auto_wipe_secs();
-        let clipboard_guard = Arc::new(ClipboardGuard::with_timeout_secs(wipe_timeout));
+        let clipboard_guard = Arc::new(ClipboardGuard::with_engine(self.engine.clone()));
         clipboard_guard.clone().start_worker();
         println!("📋 Clipboard Privacy Shield & Sensitive Auto-Wipe Active ({}s auto-expiration).", wipe_timeout);
 
