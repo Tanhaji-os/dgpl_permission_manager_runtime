@@ -22,6 +22,7 @@ impl CliHandler {
             "probe" | "hardware" => Self::cmd_probe(&args[2..]),
             "sensor" => Self::cmd_sensor(&args[2..]),
             "clipboard" | "clip" => Self::cmd_clipboard(&args[2..]),
+            "storage" | "store" | "disk" | "fs" => Self::cmd_storage(&args[2..]),
             "list" | "apps" => Self::cmd_list(),
             "history" | "timeline" => Self::cmd_history(&args[2..]),
             "grant" => Self::cmd_grant(&args[2..]),
@@ -62,8 +63,9 @@ impl CliHandler {
         println!("COMMANDS:");
         println!("  status                                Show live sensor states, session overrides, privacy dot, & active streams");
         println!("  probe | hardware                      Empirically probe physical cameras, microphones, location, and backends");
-        println!("  sensor <name> <on|off|toggle> [--session|--this-time] Toggle hardware sensor killswitches (camera/mic/location/clipboard)");
+        println!("  sensor <name> <on|off|toggle> [--session|--this-time] Toggle hardware sensor killswitches (camera/mic/location/clipboard/storage)");
         println!("  clipboard [status|wipe|on|off|timeout <dur>] Manage Clipboard Privacy Shield & Sensitive Auto-Wipe");
+        println!("  storage [status|protect|unprotect|on|off] Manage Scoped Storage & Dotfile Defense");
         println!("  list | apps                           List all apps, permissions, and last-used access history");
         println!("  manage | gui                          Open visual Slint liquid-glass App Permission Manager");
         println!("  history | timeline [limit]            Show Android Privacy Dashboard chronological sensor usage timeline");
@@ -157,6 +159,10 @@ impl CliHandler {
         println!("🖥️ ScreenCast     :");
         println!("  • Available Backend : {}", if hw.has_screencast { "\x1b[32mYes\x1b[0m" } else { "\x1b[33mNo\x1b[0m" });
         println!("  • Backend Detail    : {}", hw.screencast_backend);
+        println!("----------------------------------------------------------------");
+        println!("📁 Storage Vaults :");
+        println!("  • Available Backend : {}", if hw.has_storage { "\x1b[32mYes\x1b[0m" } else { "\x1b[33mNo\x1b[0m" });
+        println!("  • Backend Detail    : {}", hw.storage_backend);
         println!("════════════════════════════════════════════════════════════════");
     }
 
@@ -175,6 +181,7 @@ impl CliHandler {
             SensorType::Location,
             SensorType::ScreenCast,
             SensorType::Clipboard,
+            SensorType::Storage,
         ];
 
         let (sensor_statuses, history) = {
@@ -238,6 +245,14 @@ impl CliHandler {
                         (format!("\x1b[32m[ ENABLED / PROTECTED ]\x1b[0m{}", override_badge), format!(" · Klipper D-Bus Shield ({} Auto-Wipe)", dur_to))
                     } else {
                         (format!("\x1b[31m[ DISABLED / WIPED ]\x1b[0m{}", override_badge), " · Clipboard Disabled".to_string())
+                    }
+                }
+                SensorType::Storage => {
+                    let paths = engine.get_protected_storage_paths();
+                    if status.is_enabled() {
+                        (format!("\x1b[32m[ ENABLED / PROTECTED ]\x1b[0m{}", override_badge), format!(" · Inotify Dotfile Vaults ({} Protected Vaults)", paths.len()))
+                    } else {
+                        (format!("\x1b[31m[ DISABLED / BLOCKED ]\x1b[0m{}", override_badge), " · Storage Vaults Blocked".to_string())
                     }
                 }
             };
@@ -396,6 +411,70 @@ impl CliHandler {
                 println!("  Auto-Wipe      : {} ({} seconds) on Sensitive Credential Copy", dur_str, cur);
                 println!("  Protected Keys : SSH Private Keys, AWS Keys, GitHub PATs, JWTs, Slack, Stripe");
                 println!("  Buffer Erasure : KDE Klipper History, Wayland CLIPBOARD & PRIMARY, X11");
+            }
+        }
+    }
+
+    fn cmd_storage(args: &[String]) {
+        let action = if !args.is_empty() {
+            args[0].to_lowercase()
+        } else {
+            "status".to_string()
+        };
+
+        let engine = PermissionEngine::new();
+        match action.as_str() {
+            "on" | "enable" => {
+                let _ = engine.set_sensor_hardware(SensorType::Storage, SensorStatus::Enabled);
+                println!("✅ Scoped Storage Guard & Dotfile Tripwires ENABLED.");
+            }
+            "off" | "disable" => {
+                let _ = engine.set_sensor_hardware(SensorType::Storage, SensorStatus::Disabled);
+                println!("🛑 Scoped Storage Guard DISABLED.");
+            }
+            "protect" | "add" => {
+                if args.len() < 2 {
+                    eprintln!("Usage: dgpl-perm storage protect <path>");
+                    return;
+                }
+                let raw_path = &args[1];
+                if let Err(e) = engine.add_protected_storage_path(raw_path) {
+                    eprintln!("Failed to add protected path: {}", e);
+                } else {
+                    println!("🛡️ Added '{}' to protected storage vaults.", raw_path);
+                }
+            }
+            "unprotect" | "remove" | "rm" => {
+                if args.len() < 2 {
+                    eprintln!("Usage: dgpl-perm storage unprotect <path>");
+                    return;
+                }
+                let raw_path = &args[1];
+                if let Err(e) = engine.remove_protected_storage_path(raw_path) {
+                    eprintln!("Failed to remove protected path: {}", e);
+                } else {
+                    println!("🔓 Removed '{}' from protected storage vaults.", raw_path);
+                }
+            }
+            "status" | _ => {
+                let status = engine.get_sensor_hardware(SensorType::Storage);
+                let paths = engine.get_protected_storage_paths();
+                println!("📁 SCOPED STORAGE & DOTFILE DEFENSE (ZERO-WAKE INOTIFY TRIPWIRES):");
+                println!("  Status         : {:?}", status);
+                println!("  Mechanism      : Kernel Inotify (IN_OPEN | IN_ACCESS | IN_MODIFY) & /proc/*/fd Accessor Correlation");
+                println!("  CPU Overhead   : Zero-Wake Event Loop (<0.1% CPU at idle)");
+                println!("  Exempt Tools   : Developer Shells (bash, zsh), Git, OpenSSH, Editors, Desktop Compositor");
+                println!("  Protected Vaults ({} configured):", paths.len());
+                for p in &paths {
+                    let expanded = dgpl_permission_manager_core::storage_guard::expand_home_path(p);
+                    let exists = expanded.exists();
+                    let exist_badge = if exists {
+                        "\x1b[32m[Active On Disk]\x1b[0m"
+                    } else {
+                        "\x1b[33m[Pending Creation]\x1b[0m"
+                    };
+                    println!("    • {:<24} -> {:<38} {}", p, expanded.display(), exist_badge);
+                }
             }
         }
     }

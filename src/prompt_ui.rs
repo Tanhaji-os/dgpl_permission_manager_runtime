@@ -65,7 +65,10 @@ impl PromptDialog {
                 format!("\n📍 Location Provider: {}", provider)
             }
             SensorType::Clipboard => {
-                "\n📋 Clipboard Shield: 45s Sensitive Credential Auto-Wipe Active".to_string()
+                "\n📋 Clipboard Shield: 30m Sensitive Credential Auto-Wipe Active".to_string()
+            }
+            SensorType::Storage => {
+                "\n📁 Sensitive Dotfile Vaults Protected (~/.ssh, ~/.aws, ~/.gnupg, ~/.bashrc)".to_string()
             }
         };
 

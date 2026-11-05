@@ -308,7 +308,7 @@ impl Tray for PrivacyTray {
                 let app_display = app_rec.display_name.clone();
 
                 let mut sensor_items: Vec<MenuItem<Self>> = Vec::new();
-                for sensor in &[SensorType::Microphone, SensorType::Camera, SensorType::Location, SensorType::ScreenCast, SensorType::Clipboard] {
+                for sensor in &[SensorType::Microphone, SensorType::Camera, SensorType::Location, SensorType::ScreenCast, SensorType::Clipboard, SensorType::Storage] {
                     let perm_state = app_rec.permissions.get(sensor).cloned();
                     let current_label = match &perm_state {
                         Some(p) => p.label(),
@@ -584,6 +584,32 @@ impl Tray for PrivacyTray {
                         ..Default::default()
                     }.into(),
                 ],
+                ..Default::default()
+            }.into()
+        );
+
+        // Storage Guard Switch & Dotfile Tripwires
+        let (store_status, store_override) = self.engine.get_sensor_status_details(SensorType::Storage);
+        let store_badge = if store_override { " [THIS TIME]" } else { "" };
+        let store_paths_count = self.engine.get_protected_storage_paths().len();
+        let store_label = format!("  📁 Storage Guard: {}{} ({} Vaults)",
+            if store_status.is_enabled() { "ENABLED [ARMED]" } else { "DISABLED [BLOCKED]" },
+            store_badge,
+            store_paths_count,
+        );
+        menu_items.push(
+            StandardItem {
+                label: store_label,
+                activate: Box::new(move |this: &mut Self| {
+                    let sess = this.session_override_mode;
+                    let current = this.engine.get_sensor_hardware(SensorType::Storage);
+                    let new_st = if current.is_enabled() { SensorStatus::Disabled } else { SensorStatus::Enabled };
+                    if sess {
+                        let _ = this.engine.set_sensor_hardware_this_time(SensorType::Storage, new_st);
+                    } else {
+                        let _ = this.engine.set_sensor_hardware(SensorType::Storage, new_st);
+                    }
+                }),
                 ..Default::default()
             }.into()
         );

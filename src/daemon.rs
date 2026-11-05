@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 use dgpl_permission_manager_core::types::{AccessDecision, AppIdentity, SensorStatus, SensorType};
 use dgpl_permission_manager_core::{
     ClipboardGuard, DeviceInotifyWatcher, DirectDeviceAccess, DirectDeviceInterceptor, PermissionEngine,
-    PipeWireBroker, SensorHardwareController,
+    PipeWireBroker, SensorHardwareController, StorageGuard,
 };
 use crate::prompt_ui::{PromptDialog, UserPromptChoice};
 
@@ -104,6 +104,9 @@ impl PermissionDaemon {
                     }
                     SensorType::Clipboard => {
                         let _ = SensorHardwareController::set_clipboard_state(true);
+                    }
+                    SensorType::Storage => {
+                        let _ = SensorHardwareController::set_storage_state(true);
                     }
                 }
             };
@@ -306,6 +309,12 @@ impl PermissionDaemon {
         clipboard_guard.clone().start_worker();
         println!("📋 Clipboard Privacy Shield & Sensitive Auto-Wipe Active ({}s auto-expiration).", wipe_timeout);
 
+        // Initialize & start Scoped Storage & Dotfile Defense Worker
+        if let Some(storage_guard) = StorageGuard::new(self.engine.clone()) {
+            Arc::new(storage_guard).start_worker();
+            println!("📁 Scoped Storage & Dotfile Defense Active (Kernel inotify tripwire).");
+        }
+
         let mut last_pw_scan = Instant::now() - Duration::from_secs(10);
         let mut last_direct_scan = Instant::now() - Duration::from_secs(10);
         let mut last_cleanup = Instant::now();
@@ -418,6 +427,11 @@ impl PermissionDaemon {
                                         let _ = self.engine.set_sensor_hardware_this_time(SensorType::Clipboard, SensorStatus::Disabled);
                                         println!("🔒 All applications finished using Clipboard. Auto-Killswitch engaged! Clipboard wiped.");
                                     }
+                                    SensorType::Storage => {
+                                        let _ = SensorHardwareController::set_storage_state(false);
+                                        let _ = self.engine.set_sensor_hardware_this_time(SensorType::Storage, SensorStatus::Disabled);
+                                        println!("🔒 All applications finished using Storage. Auto-Killswitch engaged! Dotfile vaults protected.");
+                                    }
                                 }
                             }
                         }
@@ -477,6 +491,11 @@ impl PermissionDaemon {
                                         let _ = SensorHardwareController::set_clipboard_state(false);
                                         let _ = self.engine.set_sensor_hardware_this_time(SensorType::Clipboard, SensorStatus::Disabled);
                                         println!("🔒 All applications finished using Clipboard. Auto-Killswitch engaged! Clipboard wiped.");
+                                    }
+                                    SensorType::Storage => {
+                                        let _ = SensorHardwareController::set_storage_state(false);
+                                        let _ = self.engine.set_sensor_hardware_this_time(SensorType::Storage, SensorStatus::Disabled);
+                                        println!("🔒 All applications finished using Storage. Auto-Killswitch engaged! Dotfile vaults protected.");
                                     }
                                 }
                             }

@@ -170,6 +170,8 @@ impl ManagerDialog {
         let wipe_secs = engine.get_clipboard_auto_wipe_secs();
         let wipe_mins = (wipe_secs / 60).max(1) as i32;
         window.set_clip_timeout_mins(wipe_mins);
+        window.set_storage_enabled(engine.get_sensor_hardware(SensorType::Storage).is_enabled());
+        window.set_protected_vaults_count(engine.get_protected_storage_paths().len() as i32);
 
         // Live active stream telemetry from PipeWire
         let active_streams = PipeWireBroker::scan_active_streams();
