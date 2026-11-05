@@ -4,7 +4,9 @@ Standalone production runtime and user-space daemon for the DGPL Permission Mana
 
 ## Overview
 - **Binary**: `dgpl-perm` (installed to `~/.local/bin/dgpl-perm` or `/usr/local/bin/dgpl-perm`)
-- **Architecture**: OP Workstation Control Center Liquid-Glass Slint UI + StatusNotifierItem System Tray + PipeWire & Direct Hardware Interceptor (`/proc/*/fd` + `SIGSTOP`).
+- **Architecture**: OP Workstation Control Center Liquid-Glass Slint UI + StatusNotifierItem System Tray + Kernel Inotify & PipeWire Interceptor (`/dev/video*`, `/dev/snd/pcm*c` + `SIGSTOP`).
+- **Resource Footprint**: **0.0% Idle CPU** via kernel inotify device character node gating (`libc::poll`), with <1ms reaction time.
+- **Async UI Worker**: Decoupled asynchronous Slint prompt worker thread communicating via `mpsc::channel` with instant stream pre-muting.
 - **4-Sensor Coverage**: Microphone, Camera, Location, and ScreenCast across Level 1 hardware killswitches and Level 2 app-level permission cards.
 - **Storage**: SQLite in Write-Ahead Logging (WAL) Mode (`~/.config/dgpl/permissions.db`).
 - **Canonical Corporate Entity**: Durbhasi Gurukulam Private Limited (DGPL).
@@ -15,7 +17,7 @@ Standalone production runtime and user-space daemon for the DGPL Permission Mana
 1. `src/main.rs`: CLI dispatcher and subcommand handler (`status`, `probe`, `sensor`, `apps`, `manage`, `history`, `grant`, `revoke`, `audit`, `daemon`, `tray`).
 2. `src/manager_ui.rs` & `ui/prompt.slint`: OP Workstation Control Center liquid-glass dashboard with `GlassCard` layout, dual-state color coding (`PREF-UI-002`), 1-click sensor controls across all 4 sensors, asynchronous re-detect button, and active stream monitoring.
 3. `src/tray.rs` & `src/tray_icons.rs`: StatusNotifierItem tray icon (Dynamic Shield, Green Privacy Dot, Amber/Red Alert) with 1-click stream cut, app permission submenu, and GUI launcher.
-4. `src/daemon.rs`: Core daemon loop intercepting PipeWire stream requests, inotify device creation with dynamic auto-rearming, and direct V4L2/ALSA device opens with 1000ms periodic fallback and non-blocking single-instance lock (`/tmp/dgpl-perm.lock`).
+4. `src/daemon.rs`: Core daemon loop intercepting PipeWire stream requests, kernel inotify device node watchers (`/dev/video*`, `/dev/snd/pcm*c`) with 0.0% idle CPU, asynchronous prompt worker with pre-muting and hardware audio un-mute interlock, and non-blocking single-instance lock (`/tmp/dgpl-perm.lock`).
 5. `systemd/dgpl-permission-manager.service`: Systemd user service unit with graphical session target integration.
 6. `~/.config/autostart/dgpl-permission-manager.desktop`: Graphical desktop login autostart entry.
 

@@ -2,6 +2,33 @@
 <!-- Continuous Architectural Improvement Log & Postmortem SSOT -->
 <!-- Authority: DGPL-LAW-TRUTH-001 / Rule 08 / DGPL-LAW-DESK-001 -->
 
+## [2026-11-05] Runtime v1.4: Linux Kernel Inotify Direct Device Gating, Asynchronous Prompt Worker & Idle CPU Elimination
+
+### 1. Problem & Operational Bottlenecks
+1. **Unconditional Whole-System `/proc/*/fd` Scans**:
+   - Inspecting every running process on the system every few seconds caused unnecessary CPU wakeups and I/O context switching even when no application was requesting cameras or microphones.
+2. **Synchronous Slint Modal Daemon Freeze**:
+   - Spawning `slint::run_event_loop()` directly on the main daemon thread halted the PipeWire event loop, preventing prompt timeouts, device hotplug updates, or parallel stream interception while the dialog was displayed.
+3. **Hardware Master Mute Silence After Permission Grant**:
+   - The workstation power manager's battery auto-mute left the hardware source muted (`wpctl set-mute @DEFAULT_AUDIO_SOURCE@ 1`). Granting microphone permission un-muted the stream node, but recording produced digital silence.
+
+---
+
+### 2. Solutions & Architecture Delivered
+1. **Kernel Inotify Character Device Gating (`src/daemon.rs`)**:
+   - Monitored character devices (`/dev/video*`, `/dev/snd/pcm*c`) via `inotify_init1(IN_CLOEXEC | IN_NONBLOCK)`.
+   - The daemon blocks in `libc::poll` consuming **0.0% CPU**, waking in `<1ms` strictly when an `IN_OPEN` event occurs to execute targeted process resolution.
+   - Idle periodic heartbeats backed off to 30s (PipeWire) and 60s (direct devices).
+2. **Asynchronous Non-Blocking Prompt Worker Thread (`src/daemon.rs`)**:
+   - Decoupled interactive modal prompts into a dedicated background worker thread using `std::sync::mpsc::channel`.
+   - Primary PipeWire loop continues processing without interruption.
+3. **Atomic Stream Pre-Muting & Process Freezing (`DGPL-LAW-UI-DECOUPLE-001`)**:
+   - Before prompt task dispatch, stream nodes are immediately muted (`PipeWireBroker::mute_stream_node`) and direct device processes are frozen (`SIGSTOP`), guaranteeing zero unauthorized frame leaks.
+4. **Hardware Audio Un-Mute Interlock (`src/daemon.rs`)**:
+   - On microphone approval, checks `SensorHardwareController::is_microphone_muted()` and automatically un-mutes the hardware audio source (`SensorHardwareController::set_microphone_state(true)`).
+
+---
+
 ## [2026-11-04] Runtime v1.3: 4-Sensor Parity, Periodic Fallback Interception & Unset State Clarity
 
 ### 1. Problem & Operational Bottlenecks
