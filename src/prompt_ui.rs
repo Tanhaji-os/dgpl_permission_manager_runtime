@@ -30,8 +30,27 @@ impl PromptDialog {
         window.set_binary_name(app.binary_name.clone().into());
         window.set_sensor_name(sensor.to_string().into());
         window.set_sensor_icon(sensor.icon().into());
+        let subtitle_extra = if sensor == SensorType::Camera {
+            let cameras = dgpl_permission_manager_core::SensorHardwareController::enumerate_camera_devices();
+            let is_hw_off = dgpl_permission_manager_core::SensorHardwareController::is_camera_killswitched();
+            let cam_str = if !cameras.is_empty() {
+                cameras.iter().map(|c| format!("{} ({})", c.card_name, c.video_nodes.join(","))).collect::<Vec<_>>().join(" · ")
+            } else {
+                "Default Camera".to_string()
+            };
+            if is_hw_off {
+                format!("\n⚠️ Note: Camera hardware is currently off. Approving will automatically unblock {}.", cam_str)
+            } else if cameras.len() > 1 {
+                format!("\n📹 Available Cameras: {}", cam_str)
+            } else {
+                format!("\n📹 Device: {}", cam_str)
+            }
+        } else {
+            String::new()
+        };
+
         window.set_prompt_title(format!("Allow {} to use your {}?", app.display_name, sensor).into());
-        window.set_prompt_subtitle(format!("{} is requesting real-time {} hardware access.", app.display_name, sensor).into());
+        window.set_prompt_subtitle(format!("{} is requesting real-time {} hardware access.{}", app.display_name, sensor, subtitle_extra).into());
         window.set_last_used_text(last_used_text.into());
         window.set_is_sensor_disabled_mode(false);
 

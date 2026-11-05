@@ -2,6 +2,31 @@
 <!-- Continuous Architectural Improvement Log & Postmortem SSOT -->
 <!-- Authority: DGPL-LAW-TRUTH-001 / Rule 08 / DGPL-LAW-DESK-001 -->
 
+## [2026-11-05] Runtime v1.6: Anti-Spoofing Strict Path Enforcement, Camera Hardware Auto-Unblock & Multi-Camera Dialog
+
+### 1. Problem & Operational Bottlenecks
+1. **Camera Sensor Inoperative After Level 2 Permission Grant**:
+   - When Camera hardware was disabled or unmuted, approving an app prompt ("While using app" or "Only this time") recorded the grant in SQLite and unfroze the process, but never physically unblocked the camera hardware (`SensorHardwareController::set_camera_state(true)`). The application crashed or received blank video.
+2. **Lack of Hardware Status Awareness in App Permission Prompts**:
+   - Users were not informed when camera hardware was physically disabled before granting app permissions, leading to confusion over why granting an app access did not immediately display camera video.
+3. **Imposter / Masquerading Vulnerability**:
+   - Untrusted binaries in `/tmp/` or `/dev/shm/` attempting to impersonate system managers could evade detection if checked by binary name alone.
+
+---
+
+### 2. Solutions & Architecture Delivered
+1. **Hardware Auto-Unblock Interlock (`src/daemon.rs`)**:
+   - In both `PromptTask::PipeWireAppPermission` and `PromptTask::DirectDeviceAppPermission`, selecting either `WhileUsingApp` or `OnlyThisTime` automatically invokes `SensorHardwareController::set_camera_state(true)` and sets temporary session enablement in SQLite.
+2. **Context-Aware Hardware Alert & Multi-Camera Display (`src/prompt_ui.rs`)**:
+   - When Camera sensor is requested, queries `SensorHardwareController::enumerate_camera_devices()`.
+   - If camera hardware is currently disabled, dynamically injects an informative hardware warning badge:
+     `"⚠️ Note: Camera hardware is currently off. Approving will automatically unblock <Device Name>."`
+   - If multiple physical cameras are installed, lists available camera hardware names directly in the prompt subtitle.
+3. **Anti-Spoofing Trusted System Path Gating (`src/daemon.rs`)**:
+   - Rejects processes from `/tmp`, `/dev/shm`, `memfd:`, or `(deleted)` attempting to masquerade as system managers, freezing direct devices (`SIGSTOP`) and keeping PipeWire streams muted.
+
+---
+
 ## [2026-11-05] Runtime v1.5: Compositor Fallback, System Whitelisting, Session Lock & Test Suite Isolation
 
 ### 1. Problem & Operational Bottlenecks

@@ -107,6 +107,11 @@ impl PermissionDaemon {
                                 UserPromptChoice::WhileUsingApp => {
                                     engine.grant_while_using(app.pid, sensor);
                                     let _ = PipeWireBroker::mute_stream_node(node_id, false);
+                                    if sensor == SensorType::Camera {
+                                        let _ = engine.set_sensor_hardware_this_time(SensorType::Camera, SensorStatus::Enabled);
+                                        let _ = SensorHardwareController::set_camera_state(true);
+                                        println!("📷 Camera hardware physically unblocked and enabled for App [{}] ({})", app.app_id, app.display_name);
+                                    }
                                     if sensor == SensorType::Microphone && SensorHardwareController::is_microphone_muted() {
                                         let _ = SensorHardwareController::set_microphone_state(true);
                                     }
@@ -116,6 +121,11 @@ impl PermissionDaemon {
                                 UserPromptChoice::OnlyThisTime => {
                                     let _ = engine.grant_one_time(app.pid, sensor, 3600);
                                     let _ = PipeWireBroker::mute_stream_node(node_id, false);
+                                    if sensor == SensorType::Camera {
+                                        let _ = engine.set_sensor_hardware_this_time(SensorType::Camera, SensorStatus::Enabled);
+                                        let _ = SensorHardwareController::set_camera_state(true);
+                                        println!("📷 Camera hardware physically unblocked and enabled (Only this time) for App [{}] ({})", app.app_id, app.display_name);
+                                    }
                                     if sensor == SensorType::Microphone && SensorHardwareController::is_microphone_muted() {
                                         let _ = SensorHardwareController::set_microphone_state(true);
                                     }
@@ -144,6 +154,9 @@ impl PermissionDaemon {
                                     let _ = engine.set_sensor_hardware(sensor, SensorStatus::Enabled);
                                     engine.grant_while_using(app.pid, sensor);
                                     let _ = PipeWireBroker::mute_stream_node(node_id, false);
+                                    if sensor == SensorType::Camera {
+                                        let _ = SensorHardwareController::set_camera_state(true);
+                                    }
                                     if sensor == SensorType::Microphone && SensorHardwareController::is_microphone_muted() {
                                         let _ = SensorHardwareController::set_microphone_state(true);
                                     }
@@ -154,6 +167,9 @@ impl PermissionDaemon {
                                     let _ = engine.set_sensor_hardware_this_time(sensor, SensorStatus::Enabled);
                                     let _ = engine.grant_one_time(app.pid, sensor, 3600);
                                     let _ = PipeWireBroker::mute_stream_node(node_id, false);
+                                    if sensor == SensorType::Camera {
+                                        let _ = SensorHardwareController::set_camera_state(true);
+                                    }
                                     if sensor == SensorType::Microphone && SensorHardwareController::is_microphone_muted() {
                                         let _ = SensorHardwareController::set_microphone_state(true);
                                     }
@@ -179,6 +195,11 @@ impl PermissionDaemon {
                             match choice {
                                 UserPromptChoice::WhileUsingApp => {
                                     engine.grant_while_using(dev.pid, sensor);
+                                    if dev.sensor == SensorType::Camera {
+                                        let _ = engine.set_sensor_hardware_this_time(SensorType::Camera, SensorStatus::Enabled);
+                                        let _ = SensorHardwareController::set_camera_state(true);
+                                        println!("📷 Camera hardware physically unblocked and enabled for direct device access by App [{}] ({})", app.app_id, app.display_name);
+                                    }
                                     engine.record_stream_start(fake_node_id, dev.pid, dev.sensor, "While using app (Direct Device)");
                                     DirectDeviceInterceptor::unfreeze_pid(dev.pid);
                                     active_direct_devices.lock().unwrap().insert(fake_node_id, (dev.pid, dev.sensor));
@@ -186,6 +207,11 @@ impl PermissionDaemon {
                                 }
                                 UserPromptChoice::OnlyThisTime => {
                                     let _ = engine.grant_one_time(dev.pid, sensor, 3600);
+                                    if dev.sensor == SensorType::Camera {
+                                        let _ = engine.set_sensor_hardware_this_time(SensorType::Camera, SensorStatus::Enabled);
+                                        let _ = SensorHardwareController::set_camera_state(true);
+                                        println!("📷 Camera hardware physically unblocked and enabled (Only this time) for direct device access by App [{}] ({})", app.app_id, app.display_name);
+                                    }
                                     engine.record_stream_start(fake_node_id, dev.pid, dev.sensor, "Only this time (Direct Device)");
                                     DirectDeviceInterceptor::unfreeze_pid(dev.pid);
                                     active_direct_devices.lock().unwrap().insert(fake_node_id, (dev.pid, dev.sensor));
@@ -212,6 +238,9 @@ impl PermissionDaemon {
                                 UserPromptChoice::TurnOnAlways => {
                                     let _ = engine.set_sensor_hardware(sensor, SensorStatus::Enabled);
                                     engine.grant_while_using(dev.pid, sensor);
+                                    if sensor == SensorType::Camera {
+                                        let _ = SensorHardwareController::set_camera_state(true);
+                                    }
                                     engine.record_stream_start(fake_node_id, dev.pid, dev.sensor, "Sensor Enabled Always (Direct Device)");
                                     DirectDeviceInterceptor::unfreeze_pid(dev.pid);
                                     active_direct_devices.lock().unwrap().insert(fake_node_id, (dev.pid, dev.sensor));
@@ -220,6 +249,9 @@ impl PermissionDaemon {
                                 UserPromptChoice::TurnOnOnce => {
                                     let _ = engine.set_sensor_hardware_this_time(sensor, SensorStatus::Enabled);
                                     let _ = engine.grant_one_time(dev.pid, sensor, 3600);
+                                    if sensor == SensorType::Camera {
+                                        let _ = SensorHardwareController::set_camera_state(true);
+                                    }
                                     engine.record_stream_start(fake_node_id, dev.pid, dev.sensor, "Enabled this time / One-time (Direct Device)");
                                     DirectDeviceInterceptor::unfreeze_pid(dev.pid);
                                     active_direct_devices.lock().unwrap().insert(fake_node_id, (dev.pid, dev.sensor));
