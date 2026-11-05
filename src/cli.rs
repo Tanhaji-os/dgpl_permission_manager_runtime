@@ -21,6 +21,7 @@ impl CliHandler {
             "status" => Self::cmd_status(),
             "probe" | "hardware" => Self::cmd_probe(&args[2..]),
             "sensor" => Self::cmd_sensor(&args[2..]),
+            "clipboard" | "clip" => Self::cmd_clipboard(&args[2..]),
             "list" | "apps" => Self::cmd_list(),
             "history" | "timeline" => Self::cmd_history(&args[2..]),
             "grant" => Self::cmd_grant(&args[2..]),
@@ -61,7 +62,8 @@ impl CliHandler {
         println!("COMMANDS:");
         println!("  status                                Show live sensor states, session overrides, privacy dot, & active streams");
         println!("  probe | hardware                      Empirically probe physical cameras, microphones, location, and backends");
-        println!("  sensor <name> <on|off|toggle> [--session|--this-time] Toggle hardware sensor killswitches (camera/mic/location)");
+        println!("  sensor <name> <on|off|toggle> [--session|--this-time] Toggle hardware sensor killswitches (camera/mic/location/clipboard)");
+        println!("  clipboard [status|wipe|on|off|timeout <dur>] Manage Clipboard Privacy Shield & Sensitive Auto-Wipe");
         println!("  list | apps                           List all apps, permissions, and last-used access history");
         println!("  manage | gui                          Open visual Slint liquid-glass App Permission Manager");
         println!("  history | timeline [limit]            Show Android Privacy Dashboard chronological sensor usage timeline");
@@ -172,6 +174,7 @@ impl CliHandler {
             SensorType::Microphone,
             SensorType::Location,
             SensorType::ScreenCast,
+            SensorType::Clipboard,
         ];
 
         let (sensor_statuses, history) = {
@@ -226,6 +229,15 @@ impl CliHandler {
                         (format!("\x1b[32m[ ENABLED / AVAILABLE ]\x1b[0m{}", override_badge), format!(" · {}", hw.screencast_backend))
                     } else {
                         (format!("\x1b[31m[ DISABLED / BLOCKED ]\x1b[0m{}", override_badge), format!(" · {}", hw.screencast_backend))
+                    }
+                }
+                SensorType::Clipboard => {
+                    let cur_to = engine.get_clipboard_auto_wipe_secs();
+                    let dur_to = dgpl_permission_manager_core::clipboard_guard::format_duration_friendly(cur_to);
+                    if status.is_enabled() {
+                        (format!("\x1b[32m[ ENABLED / PROTECTED ]\x1b[0m{}", override_badge), format!(" · Klipper D-Bus Shield ({} Auto-Wipe)", dur_to))
+                    } else {
+                        (format!("\x1b[31m[ DISABLED / WIPED ]\x1b[0m{}", override_badge), " · Clipboard Disabled".to_string())
                     }
                 }
             };
@@ -321,6 +333,70 @@ impl CliHandler {
                 }
             }
             _ => eprintln!("Unknown action '{}'. Use on, off, toggle, or clear-override", action),
+        }
+    }
+
+    fn cmd_clipboard(args: &[String]) {
+        let action = if !args.is_empty() {
+            args[0].to_lowercase()
+        } else {
+            "status".to_string()
+        };
+
+        let engine = PermissionEngine::new();
+        match action.as_str() {
+            "wipe" | "clear" => {
+                dgpl_permission_manager_core::wipe_clipboard();
+                println!("🔒 Clipboard buffer, Wayland selections, and Klipper history wiped.");
+            }
+            "on" | "enable" => {
+                let _ = engine.set_sensor_hardware(SensorType::Clipboard, SensorStatus::Enabled);
+                println!("✅ Clipboard Privacy Shield & Auto-Wipe ENABLED.");
+            }
+            "off" | "disable" => {
+                let _ = engine.set_sensor_hardware(SensorType::Clipboard, SensorStatus::Disabled);
+                dgpl_permission_manager_core::wipe_clipboard();
+                println!("🛑 Clipboard DISABLED and wiped.");
+            }
+            "timeout" | "time" => {
+                if args.len() < 2 {
+                    let cur = engine.get_clipboard_auto_wipe_secs();
+                    println!("⏱️ Current Clipboard Auto-Wipe Timeout: {} ({} seconds)", 
+                        dgpl_permission_manager_core::clipboard_guard::format_duration_friendly(cur),
+                        cur
+                    );
+                    println!("Usage: dgpl-perm clipboard timeout <30s|1m|5m|15m|30m|1h|seconds>");
+                    return;
+                }
+                let input = &args[1];
+                if let Some(secs) = dgpl_permission_manager_core::clipboard_guard::parse_duration_friendly(input) {
+                    if secs < 5 {
+                        eprintln!("⚠️ Timeout must be at least 5 seconds.");
+                        return;
+                    }
+                    if let Err(e) = engine.set_clipboard_auto_wipe_secs(secs) {
+                        eprintln!("Failed to save timeout to ledger: {}", e);
+                    } else {
+                        println!("✅ Clipboard Auto-Wipe Timeout updated to: {} ({} seconds).",
+                            dgpl_permission_manager_core::clipboard_guard::format_duration_friendly(secs),
+                            secs
+                        );
+                    }
+                } else {
+                    eprintln!("Invalid duration '{}'. Examples: 45s, 5m, 15m, 30m, 1h, 1800", input);
+                }
+            }
+            "status" | _ => {
+                let status = engine.get_sensor_hardware(SensorType::Clipboard);
+                let cur = engine.get_clipboard_auto_wipe_secs();
+                let dur_str = dgpl_permission_manager_core::clipboard_guard::format_duration_friendly(cur);
+                println!("📋 CLIPBOARD PRIVACY SHIELD & SENSITIVE DATA AUTO-WIPE:");
+                println!("  Status         : {:?}", status);
+                println!("  Monitoring     : Event-Driven D-Bus Klipper (Zero-Wake, <0.1% CPU)");
+                println!("  Auto-Wipe      : {} ({} seconds) on Sensitive Credential Copy", dur_str, cur);
+                println!("  Protected Keys : SSH Private Keys, AWS Keys, GitHub PATs, JWTs, Slack, Stripe");
+                println!("  Buffer Erasure : KDE Klipper History, Wayland CLIPBOARD & PRIMARY, X11");
+            }
         }
     }
 

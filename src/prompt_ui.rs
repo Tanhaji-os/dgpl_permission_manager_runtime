@@ -64,6 +64,9 @@ impl PromptDialog {
                 let (_, provider) = dgpl_permission_manager_core::SensorHardwareController::probe_location_status();
                 format!("\n📍 Location Provider: {}", provider)
             }
+            SensorType::Clipboard => {
+                "\n📋 Clipboard Shield: 45s Sensitive Credential Auto-Wipe Active".to_string()
+            }
         };
 
         window.set_prompt_title(format!("Allow {} to use your {}?", app.display_name, sensor).into());

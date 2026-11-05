@@ -457,6 +457,8 @@ export component PermissionManagerWindow inherits Window {
     in-out property <bool> mic-enabled: true;
     in-out property <bool> loc-enabled: true;
     in-out property <bool> screen-enabled: true;
+    in-out property <bool> clip-enabled: true;
+    in-out property <int> clip-timeout-mins: 30;
 
     // Dynamic Hardware Sensor Capabilities
     in-out property <bool> has-camera: true;
@@ -481,6 +483,7 @@ export component PermissionManagerWindow inherits Window {
     callback cut-all-streams();
     callback refresh-requested();
     callback redetect-hardware-requested();
+    callback set-clip-timeout-mins(int);
     callback close-window();
 
     VerticalLayout {
@@ -881,6 +884,105 @@ export component PermissionManagerWindow inherits Window {
                                 is_active: !root.screen-enabled;
                                 active_color: #ff5252;
                                 clicked => { root.toggle-hardware-sensor("screencast"); }
+                            }
+                        }
+
+                        // Clipboard Guard & Sensitive Auto-Wipe
+                        HorizontalLayout {
+                            spacing: 8px;
+                            VerticalLayout {
+                                alignment: center;
+                                width: 140px;
+                                Text {
+                                    text: "📋 Clipboard Guard:";
+                                    font-size: 11px;
+                                    font-weight: 700;
+                                    color: #8c96b5;
+                                }
+                                Text {
+                                    text: "Auto-Wipe: " + root.clip-timeout-mins + " min";
+                                    font-size: 9px;
+                                    color: #5c6685;
+                                    overflow: elide;
+                                }
+                            }
+
+                            // Current Status Badge
+                            Rectangle {
+                                height: 24px;
+                                border-radius: 6px;
+                                background: root.clip-enabled ? #122b1f : #381a1a;
+                                border-width: 1px;
+                                border-color: root.clip-enabled ? #00e676 : #ff5252;
+                                y: (parent.height - self.height) / 2;
+                                HorizontalLayout {
+                                    padding-left: 8px; padding-right: 8px;
+                                    alignment: center;
+                                    Text {
+                                        text: root.clip-enabled ? ("🟢 Auto-Wipe (" + root.clip-timeout-mins + "m)") : "🛑 Clipboard Wiped / Off";
+                                        font-size: 10px;
+                                        font-weight: 700;
+                                        color: root.clip-enabled ? #00e676 : #ff5252;
+                                        vertical-alignment: center;
+                                    }
+                                }
+                            }
+
+                            Rectangle { } // Spacer
+
+                            ActionButton {
+                                text: root.clip-enabled ? "🟢 Enabled (Live)" : "Enable";
+                                is_active: root.clip-enabled;
+                                active_color: #00e676;
+                                clicked => { root.toggle-hardware-sensor("clipboard"); }
+                            }
+                            ActionButton {
+                                text: !root.clip-enabled ? "🛑 Wiped (Live)" : "Wipe / Disable";
+                                is_active: !root.clip-enabled;
+                                active_color: #ff5252;
+                                clicked => { root.toggle-hardware-sensor("clipboard"); }
+                            }
+                        }
+
+                        // Clipboard Timeout Quick Presets
+                        if root.clip-enabled: HorizontalLayout {
+                            spacing: 6px;
+                            padding-left: 148px;
+                            Text {
+                                text: "⏱️ Wipe After:";
+                                font-size: 10px;
+                                color: #8c96b5;
+                                vertical-alignment: center;
+                            }
+                            ActionButton {
+                                text: "1m";
+                                is_active: root.clip-timeout-mins == 1;
+                                active_color: #00e5ff;
+                                clicked => { root.set-clip-timeout-mins(1); }
+                            }
+                            ActionButton {
+                                text: "5m";
+                                is_active: root.clip-timeout-mins == 5;
+                                active_color: #00e5ff;
+                                clicked => { root.set-clip-timeout-mins(5); }
+                            }
+                            ActionButton {
+                                text: "15m";
+                                is_active: root.clip-timeout-mins == 15;
+                                active_color: #00e5ff;
+                                clicked => { root.set-clip-timeout-mins(15); }
+                            }
+                            ActionButton {
+                                text: "⭐ 30m (Default)";
+                                is_active: root.clip-timeout-mins == 30;
+                                active_color: #00e676;
+                                clicked => { root.set-clip-timeout-mins(30); }
+                            }
+                            ActionButton {
+                                text: "1h";
+                                is_active: root.clip-timeout-mins == 60;
+                                active_color: #ffab00;
+                                clicked => { root.set-clip-timeout-mins(60); }
                             }
                         }
                     }

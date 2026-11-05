@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 
 use dgpl_permission_manager_core::types::{AccessDecision, AppIdentity, SensorStatus, SensorType};
 use dgpl_permission_manager_core::{
-    DeviceInotifyWatcher, DirectDeviceAccess, DirectDeviceInterceptor, PermissionEngine,
+    ClipboardGuard, DeviceInotifyWatcher, DirectDeviceAccess, DirectDeviceInterceptor, PermissionEngine,
     PipeWireBroker, SensorHardwareController,
 };
 use crate::prompt_ui::{PromptDialog, UserPromptChoice};
@@ -101,6 +101,9 @@ impl PermissionDaemon {
                     }
                     SensorType::Location => {
                         let _ = SensorHardwareController::set_location_state(true);
+                    }
+                    SensorType::Clipboard => {
+                        let _ = SensorHardwareController::set_clipboard_state(true);
                     }
                 }
             };
@@ -297,6 +300,12 @@ impl PermissionDaemon {
             });
         }
 
+        // Initialize & start Clipboard Privacy Shield & Sensitive Data Auto-Wipe Worker
+        let wipe_timeout = self.engine.get_clipboard_auto_wipe_secs();
+        let clipboard_guard = Arc::new(ClipboardGuard::with_timeout_secs(wipe_timeout));
+        clipboard_guard.clone().start_worker();
+        println!("📋 Clipboard Privacy Shield & Sensitive Auto-Wipe Active ({}s auto-expiration).", wipe_timeout);
+
         let mut last_pw_scan = Instant::now() - Duration::from_secs(10);
         let mut last_direct_scan = Instant::now() - Duration::from_secs(10);
         let mut last_cleanup = Instant::now();
@@ -404,6 +413,11 @@ impl PermissionDaemon {
                                         let _ = self.engine.set_sensor_hardware_this_time(SensorType::Location, SensorStatus::Disabled);
                                         println!("🔒 All applications finished using Location. Auto-Killswitch engaged! Location provider disabled.");
                                     }
+                                    SensorType::Clipboard => {
+                                        let _ = SensorHardwareController::set_clipboard_state(false);
+                                        let _ = self.engine.set_sensor_hardware_this_time(SensorType::Clipboard, SensorStatus::Disabled);
+                                        println!("🔒 All applications finished using Clipboard. Auto-Killswitch engaged! Clipboard wiped.");
+                                    }
                                 }
                             }
                         }
@@ -458,6 +472,11 @@ impl PermissionDaemon {
                                         let _ = SensorHardwareController::set_location_state(false);
                                         let _ = self.engine.set_sensor_hardware_this_time(SensorType::Location, SensorStatus::Disabled);
                                         println!("🔒 All applications finished using Location. Auto-Killswitch engaged! Location provider disabled.");
+                                    }
+                                    SensorType::Clipboard => {
+                                        let _ = SensorHardwareController::set_clipboard_state(false);
+                                        let _ = self.engine.set_sensor_hardware_this_time(SensorType::Clipboard, SensorStatus::Disabled);
+                                        println!("🔒 All applications finished using Clipboard. Auto-Killswitch engaged! Clipboard wiped.");
                                     }
                                 }
                             }

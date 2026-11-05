@@ -308,7 +308,7 @@ impl Tray for PrivacyTray {
                 let app_display = app_rec.display_name.clone();
 
                 let mut sensor_items: Vec<MenuItem<Self>> = Vec::new();
-                for sensor in &[SensorType::Microphone, SensorType::Camera, SensorType::Location, SensorType::ScreenCast] {
+                for sensor in &[SensorType::Microphone, SensorType::Camera, SensorType::Location, SensorType::ScreenCast, SensorType::Clipboard] {
                     let perm_state = app_rec.permissions.get(sensor).cloned();
                     let current_label = match &perm_state {
                         Some(p) => p.label(),
@@ -492,6 +492,98 @@ impl Tray for PrivacyTray {
                         let _ = this.engine.set_sensor_hardware(SensorType::Location, new_st);
                     }
                 }),
+                ..Default::default()
+            }.into()
+        );
+
+        // Clipboard Switch & Privacy Shield
+        let (clip_status, clip_override) = self.engine.get_sensor_status_details(SensorType::Clipboard);
+        let clip_badge = if clip_override { " [THIS TIME]" } else { "" };
+        let clip_label = format!("  📋 Clipboard Shield: {}{}",
+            if clip_status.is_enabled() { "ENABLED [PROTECTED]" } else { "DISABLED [WIPED]" },
+            clip_badge,
+        );
+        menu_items.push(
+            StandardItem {
+                label: clip_label,
+                activate: Box::new(move |this: &mut Self| {
+                    let sess = this.session_override_mode;
+                    let current = this.engine.get_sensor_hardware(SensorType::Clipboard);
+                    let new_st = if current.is_enabled() { SensorStatus::Disabled } else { SensorStatus::Enabled };
+                    if sess {
+                        let _ = this.engine.set_sensor_hardware_this_time(SensorType::Clipboard, new_st);
+                    } else {
+                        let _ = this.engine.set_sensor_hardware(SensorType::Clipboard, new_st);
+                    }
+                    if !new_st.is_enabled() {
+                        dgpl_permission_manager_core::wipe_clipboard();
+                    }
+                }),
+                ..Default::default()
+            }.into()
+        );
+
+        // Immediate Wipe Action
+        menu_items.push(
+            StandardItem {
+                label: "  🔒 Wipe Sensitive Clipboard Now".to_string(),
+                activate: Box::new(|_| {
+                    dgpl_permission_manager_core::wipe_clipboard();
+                    println!("🔒 Clipboard wiped on demand via tray.");
+                }),
+                ..Default::default()
+            }.into()
+        );
+
+        // Auto-Wipe Timeout Configuration Submenu
+        let cur_timeout = self.engine.get_clipboard_auto_wipe_secs();
+        let cur_dur_str = dgpl_permission_manager_core::clipboard_guard::format_duration_friendly(cur_timeout);
+
+        menu_items.push(
+            SubMenu {
+                label: format!("  ⏱️ Auto-Wipe Timeout: [{}]", cur_dur_str),
+                submenu: vec![
+                    StandardItem {
+                        label: format!("  {} 45 Seconds", if cur_timeout == 45 { "●" } else { " " }),
+                        activate: Box::new(|this: &mut Self| {
+                            let _ = this.engine.set_clipboard_auto_wipe_secs(45);
+                            println!("⏱️ Clipboard auto-wipe timeout set to 45s");
+                        }),
+                        ..Default::default()
+                    }.into(),
+                    StandardItem {
+                        label: format!("  {} 5 Minutes", if cur_timeout == 300 { "●" } else { " " }),
+                        activate: Box::new(|this: &mut Self| {
+                            let _ = this.engine.set_clipboard_auto_wipe_secs(300);
+                            println!("⏱️ Clipboard auto-wipe timeout set to 5m");
+                        }),
+                        ..Default::default()
+                    }.into(),
+                    StandardItem {
+                        label: format!("  {} 15 Minutes", if cur_timeout == 900 { "●" } else { " " }),
+                        activate: Box::new(|this: &mut Self| {
+                            let _ = this.engine.set_clipboard_auto_wipe_secs(900);
+                            println!("⏱️ Clipboard auto-wipe timeout set to 15m");
+                        }),
+                        ..Default::default()
+                    }.into(),
+                    StandardItem {
+                        label: format!("  {} ⭐ 30 Minutes (Default)", if cur_timeout == 1800 { "●" } else { " " }),
+                        activate: Box::new(|this: &mut Self| {
+                            let _ = this.engine.set_clipboard_auto_wipe_secs(1800);
+                            println!("⏱️ Clipboard auto-wipe timeout set to 30m");
+                        }),
+                        ..Default::default()
+                    }.into(),
+                    StandardItem {
+                        label: format!("  {} 1 Hour", if cur_timeout == 3600 { "●" } else { " " }),
+                        activate: Box::new(|this: &mut Self| {
+                            let _ = this.engine.set_clipboard_auto_wipe_secs(3600);
+                            println!("⏱️ Clipboard auto-wipe timeout set to 1h");
+                        }),
+                        ..Default::default()
+                    }.into(),
+                ],
                 ..Default::default()
             }.into()
         );

@@ -36,9 +36,23 @@ impl ManagerDialog {
                     SensorStatus::Enabled
                 };
                 let _ = e1.set_sensor_hardware(sensor, new_st);
+                if sensor == SensorType::Clipboard && !new_st.is_enabled() {
+                    dgpl_permission_manager_core::wipe_clipboard();
+                }
                 if let Some(w) = w1.upgrade() {
                     Self::refresh_state(&w, &e1);
                 }
+            }
+        });
+
+        // Clipboard Auto-Wipe Timeout Setter Callback
+        let e_clip = engine.clone();
+        let w_clip = window.as_weak();
+        window.on_set_clip_timeout_mins(move |mins| {
+            let secs = (mins as u64) * 60;
+            let _ = e_clip.set_clipboard_auto_wipe_secs(secs);
+            if let Some(w) = w_clip.upgrade() {
+                Self::refresh_state(&w, &e_clip);
             }
         });
 
@@ -152,6 +166,10 @@ impl ManagerDialog {
         window.set_mic_enabled(engine.get_sensor_hardware(SensorType::Microphone).is_enabled());
         window.set_loc_enabled(engine.get_sensor_hardware(SensorType::Location).is_enabled());
         window.set_screen_enabled(engine.get_sensor_hardware(SensorType::ScreenCast).is_enabled());
+        window.set_clip_enabled(engine.get_sensor_hardware(SensorType::Clipboard).is_enabled());
+        let wipe_secs = engine.get_clipboard_auto_wipe_secs();
+        let wipe_mins = (wipe_secs / 60).max(1) as i32;
+        window.set_clip_timeout_mins(wipe_mins);
 
         // Live active stream telemetry from PipeWire
         let active_streams = PipeWireBroker::scan_active_streams();
