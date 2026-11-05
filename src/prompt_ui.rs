@@ -30,23 +30,40 @@ impl PromptDialog {
         window.set_binary_name(app.binary_name.clone().into());
         window.set_sensor_name(sensor.to_string().into());
         window.set_sensor_icon(sensor.icon().into());
-        let subtitle_extra = if sensor == SensorType::Camera {
-            let cameras = dgpl_permission_manager_core::SensorHardwareController::enumerate_camera_devices();
-            let is_hw_off = dgpl_permission_manager_core::SensorHardwareController::is_camera_killswitched();
-            let cam_str = if !cameras.is_empty() {
-                cameras.iter().map(|c| format!("{} ({})", c.card_name, c.video_nodes.join(","))).collect::<Vec<_>>().join(" · ")
-            } else {
-                "Default Camera".to_string()
-            };
-            if is_hw_off {
-                format!("\n⚠️ Note: Camera hardware is currently off. Approving will automatically unblock {}.", cam_str)
-            } else if cameras.len() > 1 {
-                format!("\n📹 Available Cameras: {}", cam_str)
-            } else {
-                format!("\n📹 Device: {}", cam_str)
+        let subtitle_extra = match sensor {
+            SensorType::Camera => {
+                let cameras = dgpl_permission_manager_core::SensorHardwareController::enumerate_camera_devices();
+                let is_hw_off = dgpl_permission_manager_core::SensorHardwareController::is_camera_killswitched();
+                let cam_str = if !cameras.is_empty() {
+                    cameras.iter().map(|c| format!("{} ({})", c.card_name, c.video_nodes.join(","))).collect::<Vec<_>>().join(" · ")
+                } else {
+                    "Default Camera".to_string()
+                };
+                if is_hw_off {
+                    format!("\n⚠️ Note: Camera hardware is currently off. Approving will automatically unblock {}.", cam_str)
+                } else if cameras.len() > 1 {
+                    format!("\n📹 Available Cameras: {}", cam_str)
+                } else {
+                    format!("\n📹 Device: {}", cam_str)
+                }
             }
-        } else {
-            String::new()
+            SensorType::Microphone => {
+                let is_muted = dgpl_permission_manager_core::SensorHardwareController::is_microphone_muted();
+                let mic_model = dgpl_permission_manager_core::SensorHardwareController::probe_microphone_model();
+                if is_muted {
+                    format!("\n⚠️ Note: Microphone is currently hardware-muted. Approving will automatically unmute {}.", mic_model)
+                } else {
+                    format!("\n🎙️ Audio Source: {}", mic_model)
+                }
+            }
+            SensorType::ScreenCast => {
+                let (_, backend) = dgpl_permission_manager_core::SensorHardwareController::probe_screencast_status();
+                format!("\n🖥️ Portal Backend: {}", backend)
+            }
+            SensorType::Location => {
+                let (_, provider) = dgpl_permission_manager_core::SensorHardwareController::probe_location_status();
+                format!("\n📍 Location Provider: {}", provider)
+            }
         };
 
         window.set_prompt_title(format!("Allow {} to use your {}?", app.display_name, sensor).into());

@@ -75,6 +75,7 @@ impl PermissionDaemon {
         let active_direct_devices: Arc<Mutex<HashMap<u32, (u32, SensorType)>>> = Arc::new(Mutex::new(HashMap::new()));
         let pending_prompts: Arc<Mutex<HashSet<(u32, SensorType)>>> = Arc::new(Mutex::new(HashSet::new()));
         let session_dismissed_prompts: Arc<Mutex<HashSet<(u32, SensorType)>>> = Arc::new(Mutex::new(HashSet::new()));
+        let ephemerally_unlocked_sensors: Arc<Mutex<HashSet<SensorType>>> = Arc::new(Mutex::new(HashSet::new()));
 
         let (prompt_tx, prompt_rx) = mpsc::channel::<PromptTask>();
 
@@ -84,7 +85,25 @@ impl PermissionDaemon {
             let pending_prompts = pending_prompts.clone();
             let session_dismissed_prompts = session_dismissed_prompts.clone();
             let active_direct_devices = active_direct_devices.clone();
+            let ephemerally_unlocked_sensors = ephemerally_unlocked_sensors.clone();
             let running = self.running.clone();
+
+            let unblock_sensor_hardware = |sensor: SensorType| {
+                match sensor {
+                    SensorType::Camera => {
+                        let _ = SensorHardwareController::set_camera_state(true);
+                    }
+                    SensorType::Microphone => {
+                        let _ = SensorHardwareController::set_microphone_state(true);
+                    }
+                    SensorType::ScreenCast => {
+                        let _ = SensorHardwareController::set_screencast_state(true);
+                    }
+                    SensorType::Location => {
+                        let _ = SensorHardwareController::set_location_state(true);
+                    }
+                }
+            };
 
             std::thread::spawn(move || {
                 while running.load(Ordering::SeqCst) {
@@ -107,28 +126,34 @@ impl PermissionDaemon {
                                 UserPromptChoice::WhileUsingApp => {
                                     engine.grant_while_using(app.pid, sensor);
                                     let _ = PipeWireBroker::mute_stream_node(node_id, false);
-                                    if sensor == SensorType::Camera {
-                                        let _ = engine.set_sensor_hardware_this_time(SensorType::Camera, SensorStatus::Enabled);
-                                        let _ = SensorHardwareController::set_camera_state(true);
-                                        println!("📷 Camera hardware physically unblocked and enabled for App [{}] ({})", app.app_id, app.display_name);
+
+                                    // Universal auto-unblock across all sensors:
+                                    let was_disabled = !engine.get_sensor_hardware(sensor).is_enabled()
+                                        || SensorHardwareController::is_sensor_hardware_disabled(sensor);
+                                    if was_disabled {
+                                        ephemerally_unlocked_sensors.lock().unwrap().insert(sensor);
+                                        let _ = engine.set_sensor_hardware_this_time(sensor, SensorStatus::Enabled);
+                                        unblock_sensor_hardware(sensor);
+                                        println!("🔓 Sensor {} temporarily unblocked for active session/stream.", sensor);
                                     }
-                                    if sensor == SensorType::Microphone && SensorHardwareController::is_microphone_muted() {
-                                        let _ = SensorHardwareController::set_microphone_state(true);
-                                    }
+
                                     engine.record_stream_start(node_id, app.pid, sensor, "While using app");
                                     println!("✅ Granted 'While using app' permission for {} to App [{}] ({})", sensor, app.app_id, app.display_name);
                                 }
                                 UserPromptChoice::OnlyThisTime => {
                                     let _ = engine.grant_one_time(app.pid, sensor, 3600);
                                     let _ = PipeWireBroker::mute_stream_node(node_id, false);
-                                    if sensor == SensorType::Camera {
-                                        let _ = engine.set_sensor_hardware_this_time(SensorType::Camera, SensorStatus::Enabled);
-                                        let _ = SensorHardwareController::set_camera_state(true);
-                                        println!("📷 Camera hardware physically unblocked and enabled (Only this time) for App [{}] ({})", app.app_id, app.display_name);
+
+                                    // Universal auto-unblock across all sensors:
+                                    let was_disabled = !engine.get_sensor_hardware(sensor).is_enabled()
+                                        || SensorHardwareController::is_sensor_hardware_disabled(sensor);
+                                    if was_disabled {
+                                        ephemerally_unlocked_sensors.lock().unwrap().insert(sensor);
+                                        let _ = engine.set_sensor_hardware_this_time(sensor, SensorStatus::Enabled);
+                                        unblock_sensor_hardware(sensor);
+                                        println!("🔓 Sensor {} temporarily unblocked for active session/stream.", sensor);
                                     }
-                                    if sensor == SensorType::Microphone && SensorHardwareController::is_microphone_muted() {
-                                        let _ = SensorHardwareController::set_microphone_state(true);
-                                    }
+
                                     engine.record_stream_start(node_id, app.pid, sensor, "Only this time");
                                     println!("✅ Granted 'Only this time' permission for {} to App [{}] ({})", sensor, app.app_id, app.display_name);
                                 }
@@ -152,27 +177,19 @@ impl PermissionDaemon {
                             match choice {
                                 UserPromptChoice::TurnOnAlways => {
                                     let _ = engine.set_sensor_hardware(sensor, SensorStatus::Enabled);
+                                    unblock_sensor_hardware(sensor);
+                                    ephemerally_unlocked_sensors.lock().unwrap().remove(&sensor);
                                     engine.grant_while_using(app.pid, sensor);
                                     let _ = PipeWireBroker::mute_stream_node(node_id, false);
-                                    if sensor == SensorType::Camera {
-                                        let _ = SensorHardwareController::set_camera_state(true);
-                                    }
-                                    if sensor == SensorType::Microphone && SensorHardwareController::is_microphone_muted() {
-                                        let _ = SensorHardwareController::set_microphone_state(true);
-                                    }
                                     engine.record_stream_start(node_id, app.pid, sensor, "Sensor Enabled Always");
                                     println!("✅ Turned on {} hardware always for App [{}] ({})", sensor, app.app_id, app.display_name);
                                 }
                                 UserPromptChoice::TurnOnOnce => {
+                                    ephemerally_unlocked_sensors.lock().unwrap().insert(sensor);
                                     let _ = engine.set_sensor_hardware_this_time(sensor, SensorStatus::Enabled);
+                                    unblock_sensor_hardware(sensor);
                                     let _ = engine.grant_one_time(app.pid, sensor, 3600);
                                     let _ = PipeWireBroker::mute_stream_node(node_id, false);
-                                    if sensor == SensorType::Camera {
-                                        let _ = SensorHardwareController::set_camera_state(true);
-                                    }
-                                    if sensor == SensorType::Microphone && SensorHardwareController::is_microphone_muted() {
-                                        let _ = SensorHardwareController::set_microphone_state(true);
-                                    }
                                     engine.record_stream_start(node_id, app.pid, sensor, "Enabled this time / One-time");
                                     println!("✅ Turned on {} hardware this time for App [{}] ({})", sensor, app.app_id, app.display_name);
                                 }
@@ -195,11 +212,17 @@ impl PermissionDaemon {
                             match choice {
                                 UserPromptChoice::WhileUsingApp => {
                                     engine.grant_while_using(dev.pid, sensor);
-                                    if dev.sensor == SensorType::Camera {
-                                        let _ = engine.set_sensor_hardware_this_time(SensorType::Camera, SensorStatus::Enabled);
-                                        let _ = SensorHardwareController::set_camera_state(true);
-                                        println!("📷 Camera hardware physically unblocked and enabled for direct device access by App [{}] ({})", app.app_id, app.display_name);
+
+                                    // Universal auto-unblock across all sensors:
+                                    let was_disabled = !engine.get_sensor_hardware(sensor).is_enabled()
+                                        || SensorHardwareController::is_sensor_hardware_disabled(sensor);
+                                    if was_disabled {
+                                        ephemerally_unlocked_sensors.lock().unwrap().insert(sensor);
+                                        let _ = engine.set_sensor_hardware_this_time(sensor, SensorStatus::Enabled);
+                                        unblock_sensor_hardware(sensor);
+                                        println!("🔓 Direct device: Sensor {} temporarily unblocked for active session.", sensor);
                                     }
+
                                     engine.record_stream_start(fake_node_id, dev.pid, dev.sensor, "While using app (Direct Device)");
                                     DirectDeviceInterceptor::unfreeze_pid(dev.pid);
                                     active_direct_devices.lock().unwrap().insert(fake_node_id, (dev.pid, dev.sensor));
@@ -207,11 +230,17 @@ impl PermissionDaemon {
                                 }
                                 UserPromptChoice::OnlyThisTime => {
                                     let _ = engine.grant_one_time(dev.pid, sensor, 3600);
-                                    if dev.sensor == SensorType::Camera {
-                                        let _ = engine.set_sensor_hardware_this_time(SensorType::Camera, SensorStatus::Enabled);
-                                        let _ = SensorHardwareController::set_camera_state(true);
-                                        println!("📷 Camera hardware physically unblocked and enabled (Only this time) for direct device access by App [{}] ({})", app.app_id, app.display_name);
+
+                                    // Universal auto-unblock across all sensors:
+                                    let was_disabled = !engine.get_sensor_hardware(sensor).is_enabled()
+                                        || SensorHardwareController::is_sensor_hardware_disabled(sensor);
+                                    if was_disabled {
+                                        ephemerally_unlocked_sensors.lock().unwrap().insert(sensor);
+                                        let _ = engine.set_sensor_hardware_this_time(sensor, SensorStatus::Enabled);
+                                        unblock_sensor_hardware(sensor);
+                                        println!("🔓 Direct device: Sensor {} temporarily unblocked for active session.", sensor);
                                     }
+
                                     engine.record_stream_start(fake_node_id, dev.pid, dev.sensor, "Only this time (Direct Device)");
                                     DirectDeviceInterceptor::unfreeze_pid(dev.pid);
                                     active_direct_devices.lock().unwrap().insert(fake_node_id, (dev.pid, dev.sensor));
@@ -237,21 +266,19 @@ impl PermissionDaemon {
                             match choice {
                                 UserPromptChoice::TurnOnAlways => {
                                     let _ = engine.set_sensor_hardware(sensor, SensorStatus::Enabled);
+                                    unblock_sensor_hardware(sensor);
+                                    ephemerally_unlocked_sensors.lock().unwrap().remove(&sensor);
                                     engine.grant_while_using(dev.pid, sensor);
-                                    if sensor == SensorType::Camera {
-                                        let _ = SensorHardwareController::set_camera_state(true);
-                                    }
                                     engine.record_stream_start(fake_node_id, dev.pid, dev.sensor, "Sensor Enabled Always (Direct Device)");
                                     DirectDeviceInterceptor::unfreeze_pid(dev.pid);
                                     active_direct_devices.lock().unwrap().insert(fake_node_id, (dev.pid, dev.sensor));
                                     println!("✅ Turned on {} hardware always for direct device access by App [{}] ({})", sensor, app.app_id, app.display_name);
                                 }
                                 UserPromptChoice::TurnOnOnce => {
+                                    ephemerally_unlocked_sensors.lock().unwrap().insert(sensor);
                                     let _ = engine.set_sensor_hardware_this_time(sensor, SensorStatus::Enabled);
+                                    unblock_sensor_hardware(sensor);
                                     let _ = engine.grant_one_time(dev.pid, sensor, 3600);
-                                    if sensor == SensorType::Camera {
-                                        let _ = SensorHardwareController::set_camera_state(true);
-                                    }
                                     engine.record_stream_start(fake_node_id, dev.pid, dev.sensor, "Enabled this time / One-time (Direct Device)");
                                     DirectDeviceInterceptor::unfreeze_pid(dev.pid);
                                     active_direct_devices.lock().unwrap().insert(fake_node_id, (dev.pid, dev.sensor));
@@ -349,6 +376,37 @@ impl PermissionDaemon {
                             record.sensor,
                             record.duration_seconds.unwrap_or(0),
                         );
+
+                        // Universal Reference-Counted Auto-Killswitch across ALL sensors:
+                        let closed_sensor = record.sensor;
+                        let remaining = self.engine.count_active_streams_for_sensor(closed_sensor);
+                        if remaining == 0 {
+                            let should_killswitch = ephemerally_unlocked_sensors.lock().unwrap().remove(&closed_sensor);
+                            if should_killswitch {
+                                match closed_sensor {
+                                    SensorType::Camera => {
+                                        let _ = SensorHardwareController::set_camera_state(false);
+                                        let _ = self.engine.set_sensor_hardware_this_time(SensorType::Camera, SensorStatus::Disabled);
+                                        println!("🔒 All applications finished using Camera. Auto-Killswitch engaged! Hardware physically locked.");
+                                    }
+                                    SensorType::Microphone => {
+                                        let _ = SensorHardwareController::set_microphone_state(false);
+                                        let _ = self.engine.set_sensor_hardware_this_time(SensorType::Microphone, SensorStatus::Disabled);
+                                        println!("🔒 All applications finished using Microphone. Auto-Killswitch engaged! Hardware physically muted.");
+                                    }
+                                    SensorType::ScreenCast => {
+                                        let _ = SensorHardwareController::set_screencast_state(false);
+                                        let _ = self.engine.set_sensor_hardware_this_time(SensorType::ScreenCast, SensorStatus::Disabled);
+                                        println!("🔒 All applications finished using ScreenCast. Auto-Killswitch engaged! Portal capture closed.");
+                                    }
+                                    SensorType::Location => {
+                                        let _ = SensorHardwareController::set_location_state(false);
+                                        let _ = self.engine.set_sensor_hardware_this_time(SensorType::Location, SensorStatus::Disabled);
+                                        println!("🔒 All applications finished using Location. Auto-Killswitch engaged! Location provider disabled.");
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
 
@@ -373,6 +431,37 @@ impl PermissionDaemon {
                             record.sensor,
                             record.duration_seconds.unwrap_or(0),
                         );
+
+                        // Universal Reference-Counted Auto-Killswitch across ALL sensors:
+                        let closed_sensor = record.sensor;
+                        let remaining = self.engine.count_active_streams_for_sensor(closed_sensor);
+                        if remaining == 0 {
+                            let should_killswitch = ephemerally_unlocked_sensors.lock().unwrap().remove(&closed_sensor);
+                            if should_killswitch {
+                                match closed_sensor {
+                                    SensorType::Camera => {
+                                        let _ = SensorHardwareController::set_camera_state(false);
+                                        let _ = self.engine.set_sensor_hardware_this_time(SensorType::Camera, SensorStatus::Disabled);
+                                        println!("🔒 All applications finished using Camera. Auto-Killswitch engaged! Hardware physically locked.");
+                                    }
+                                    SensorType::Microphone => {
+                                        let _ = SensorHardwareController::set_microphone_state(false);
+                                        let _ = self.engine.set_sensor_hardware_this_time(SensorType::Microphone, SensorStatus::Disabled);
+                                        println!("🔒 All applications finished using Microphone. Auto-Killswitch engaged! Hardware physically muted.");
+                                    }
+                                    SensorType::ScreenCast => {
+                                        let _ = SensorHardwareController::set_screencast_state(false);
+                                        let _ = self.engine.set_sensor_hardware_this_time(SensorType::ScreenCast, SensorStatus::Disabled);
+                                        println!("🔒 All applications finished using ScreenCast. Auto-Killswitch engaged! Portal capture closed.");
+                                    }
+                                    SensorType::Location => {
+                                        let _ = SensorHardwareController::set_location_state(false);
+                                        let _ = self.engine.set_sensor_hardware_this_time(SensorType::Location, SensorStatus::Disabled);
+                                        println!("🔒 All applications finished using Location. Auto-Killswitch engaged! Location provider disabled.");
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
 

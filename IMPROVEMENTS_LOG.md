@@ -2,6 +2,37 @@
 <!-- Continuous Architectural Improvement Log & Postmortem SSOT -->
 <!-- Authority: DGPL-LAW-TRUTH-001 / Rule 08 / DGPL-LAW-DESK-001 -->
 
+## [2026-11-05] Runtime v1.7: Universal 4-Sensor Ephemeral Auto-Killswitch Engine & Reference Counting
+
+### 1. Problem & Operational Bottlenecks
+1. **Unprotected Hardware Post-Stream Privacy Leakage**:
+   - When a sensor (Camera, Microphone, ScreenCast, Location) was originally killswitched/disabled at Level 1, approving a session-level or one-time app permission dynamically unblocked the hardware.
+   - However, when the application terminated or closed its video/audio/portal stream, the hardware remained in the unblocked state indefinitely until manually toggled off in the Control Center.
+   - If a malicious background app or unauthorized binary subsequently accessed the sensor, the hardware protection layer was absent.
+2. **Multi-Application Race Conditions**:
+   - Simple binary flags could prematurely killswitch hardware while a second concurrent application (e.g., OBS recording while a browser video call is active) was still actively capturing frames or audio.
+
+---
+
+### 2. Solutions & Architecture Delivered
+1. **Atomic Stream Reference Counting (`src/daemon.rs` & Core `lib.rs`)**:
+   - `PermissionEngine::count_active_streams_for_sensor(sensor)` and `is_sensor_in_use(sensor)` atomically track all concurrent streams and direct devices per sensor type.
+   - `ephemerally_unlocked_sensors: Arc<Mutex<HashSet<SensorType>>>` records any sensor that was unblocked specifically to service an incoming application request.
+2. **Automatic Post-Stream Hardware Re-Lock**:
+   - As soon as active streams or direct device descriptors terminate:
+     - The daemon evaluates `count_active_streams_for_sensor(sensor) == 0`.
+     - If zero streams remain and the sensor belongs to `ephemerally_unlocked_sensors`:
+       - **Camera**: Invokes `SensorHardwareController::set_camera_state(false)`, re-locking all `/dev/video*` POSIX ACLs.
+       - **Microphone**: Invokes `SensorHardwareController::set_microphone_state(false)`, executing ALSA nocap and PipeWire source muting.
+       - **ScreenCast**: Invokes `SensorHardwareController::set_screencast_state(false)` and resets Level 1 status in SQLite.
+       - **Location**: Invokes `SensorHardwareController::set_location_state(false)` and resets Level 1 status in SQLite.
+       - Reverts Level 1 SQLite state to `[ DISABLED / KILLSWITCHED ]`.
+       - Removes sensor from `ephemerally_unlocked_sensors`.
+3. **Multi-Sensor Hardware Context Badges (`src/prompt_ui.rs`)**:
+   - Dynamic prompt subtitle badges for Camera (card names & nodes), Microphone (hardware capture model & mute warning), ScreenCast (portal backend), and Location (provider).
+
+---
+
 ## [2026-11-05] Runtime v1.6: Anti-Spoofing Strict Path Enforcement, Camera Hardware Auto-Unblock & Multi-Camera Dialog
 
 ### 1. Problem & Operational Bottlenecks
