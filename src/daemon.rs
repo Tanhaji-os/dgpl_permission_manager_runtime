@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 use dgpl_permission_manager_core::types::{AccessDecision, AppIdentity, SensorStatus, SensorType};
 use dgpl_permission_manager_core::{
     DeviceInotifyWatcher, DirectDeviceAccess, DirectDeviceInterceptor, PermissionEngine,
-    PipeWireBroker,
+    PipeWireBroker, SensorHardwareController,
 };
 use crate::prompt_ui::{PromptDialog, UserPromptChoice};
 
@@ -153,11 +153,17 @@ impl PermissionDaemon {
         match decision {
             AccessDecision::Allowed => {
                 let _ = PipeWireBroker::mute_stream_node(stream.node_id, false);
+                if stream.sensor == SensorType::Microphone && SensorHardwareController::is_microphone_muted() {
+                    let _ = SensorHardwareController::set_microphone_state(true);
+                }
                 self.engine.record_stream_start(stream.node_id, stream.pid, stream.sensor, "While using app / Always");
                 seen_pw_nodes.insert(stream.node_id);
             }
             AccessDecision::OneTimeAllowed { .. } => {
                 let _ = PipeWireBroker::mute_stream_node(stream.node_id, false);
+                if stream.sensor == SensorType::Microphone && SensorHardwareController::is_microphone_muted() {
+                    let _ = SensorHardwareController::set_microphone_state(true);
+                }
                 self.engine.record_stream_start(stream.node_id, stream.pid, stream.sensor, "Only this time");
                 seen_pw_nodes.insert(stream.node_id);
             }
@@ -181,6 +187,9 @@ impl PermissionDaemon {
                     UserPromptChoice::TurnOnAlways => {
                         let _ = self.engine.set_sensor_hardware(sensor, SensorStatus::Enabled);
                         let _ = PipeWireBroker::mute_stream_node(stream.node_id, false);
+                        if sensor == SensorType::Microphone && SensorHardwareController::is_microphone_muted() {
+                            let _ = SensorHardwareController::set_microphone_state(true);
+                        }
                         self.engine.record_stream_start(stream.node_id, stream.pid, stream.sensor, "Sensor Enabled Always");
                         seen_pw_nodes.insert(stream.node_id);
                     }
@@ -188,6 +197,9 @@ impl PermissionDaemon {
                         let _ = self.engine.set_sensor_hardware_this_time(sensor, SensorStatus::Enabled);
                         let _ = self.engine.grant_one_time(stream.pid, sensor, 3600);
                         let _ = PipeWireBroker::mute_stream_node(stream.node_id, false);
+                        if sensor == SensorType::Microphone && SensorHardwareController::is_microphone_muted() {
+                            let _ = SensorHardwareController::set_microphone_state(true);
+                        }
                         self.engine.record_stream_start(stream.node_id, stream.pid, stream.sensor, "Enabled this time / One-time");
                         seen_pw_nodes.insert(stream.node_id);
                     }
@@ -212,12 +224,18 @@ impl PermissionDaemon {
                     UserPromptChoice::WhileUsingApp => {
                         self.engine.grant_while_using(stream.pid, sensor);
                         let _ = PipeWireBroker::mute_stream_node(stream.node_id, false);
+                        if sensor == SensorType::Microphone && SensorHardwareController::is_microphone_muted() {
+                            let _ = SensorHardwareController::set_microphone_state(true);
+                        }
                         self.engine.record_stream_start(stream.node_id, stream.pid, stream.sensor, "While using app");
                         seen_pw_nodes.insert(stream.node_id);
                     }
                     UserPromptChoice::OnlyThisTime => {
                         self.engine.grant_one_time(stream.pid, sensor, 3600);
                         let _ = PipeWireBroker::mute_stream_node(stream.node_id, false);
+                        if sensor == SensorType::Microphone && SensorHardwareController::is_microphone_muted() {
+                            let _ = SensorHardwareController::set_microphone_state(true);
+                        }
                         self.engine.record_stream_start(stream.node_id, stream.pid, stream.sensor, "Only this time");
                         seen_pw_nodes.insert(stream.node_id);
                     }
