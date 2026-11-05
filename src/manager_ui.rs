@@ -137,6 +137,56 @@ impl ManagerDialog {
             });
         });
 
+        // Quick Deny All Callback
+        let e_deny = engine.clone();
+        let w_deny = window.as_weak();
+        window.on_quick_deny_all(move |app_id| {
+            let _ = e_deny.deny_all_permissions(app_id.as_str());
+            if let Some(w) = w_deny.upgrade() {
+                Self::refresh_state(&w, &e_deny);
+            }
+        });
+
+        // Quick Reset to Ask Every Time Callback
+        let e_reset = engine.clone();
+        let w_reset = window.as_weak();
+        window.on_quick_reset_ask(move |app_id| {
+            let _ = e_reset.reset_all_permissions(app_id.as_str());
+            if let Some(w) = w_reset.upgrade() {
+                Self::refresh_state(&w, &e_reset);
+            }
+        });
+
+        // Revoke / Remove App from Ledger Callback
+        let e_rev = engine.clone();
+        let w_rev = window.as_weak();
+        window.on_revoke_app(move |app_id| {
+            let _ = e_rev.remove_app(app_id.as_str());
+            if let Some(w) = w_rev.upgrade() {
+                Self::refresh_state(&w, &e_rev);
+            }
+        });
+
+        // Search Query Update Callback
+        let e_sq = engine.clone();
+        let w_sq = window.as_weak();
+        window.on_set_search_query(move |query| {
+            if let Some(w) = w_sq.upgrade() {
+                w.set_search_query(query);
+                Self::refresh_state(&w, &e_sq);
+            }
+        });
+
+        // Active Filter Tab Callback
+        let e_af = engine.clone();
+        let w_af = window.as_weak();
+        window.on_set_active_filter(move |filter| {
+            if let Some(w) = w_af.upgrade() {
+                w.set_active_filter(filter);
+                Self::refresh_state(&w, &e_af);
+            }
+        });
+
         // Close Callback
         let w5 = window.as_weak();
         window.on_close_window(move || {
@@ -196,12 +246,18 @@ impl ManagerDialog {
         let ledger = engine.ledger.lock().unwrap();
         let apps = ledger.list_apps();
 
+        let search_query = window.get_search_query().to_string().to_lowercase();
+        let active_filter = window.get_active_filter().to_string();
+        let total_apps = apps.len();
+        window.set_total_apps_count(total_apps as i32);
+
         let mut items = Vec::new();
         for (_, rec) in apps {
             let mic_perm = rec.permissions.get(&SensorType::Microphone);
             let cam_perm = rec.permissions.get(&SensorType::Camera);
             let loc_perm = rec.permissions.get(&SensorType::Location);
             let screen_perm = rec.permissions.get(&SensorType::ScreenCast);
+            let storage_perm = rec.permissions.get(&SensorType::Storage);
 
             // Default unconfigured/new sensors to AskEveryTime with (Active) amber highlight
             let resolve_perm_ui = |perm: Option<&PermissionState>| -> (bool, bool, bool, bool, String) {
@@ -219,6 +275,7 @@ impl ManagerDialog {
             let (cam_is_while_using, cam_is_always, cam_is_ask_everytime, cam_is_denied, cam_status_text) = resolve_perm_ui(cam_perm);
             let (loc_is_while_using, loc_is_always, loc_is_ask_everytime, loc_is_denied, loc_status_text) = resolve_perm_ui(loc_perm);
             let (screen_is_while_using, screen_is_always, screen_is_ask_everytime, screen_is_denied, screen_status_text) = resolve_perm_ui(screen_perm);
+            let (storage_is_while_using, storage_is_always, storage_is_ask_everytime, storage_is_denied, storage_status_text) = resolve_perm_ui(storage_perm);
 
             let binary_name = std::path::Path::new(&rec.exe_path)
                 .file_name()
@@ -228,6 +285,24 @@ impl ManagerDialog {
             let is_streaming = active_streams
                 .iter()
                 .any(|s| s.app_id.eq_ignore_ascii_case(&rec.app_id));
+
+            // Filtering 1: Search Query Filter
+            if !search_query.is_empty() {
+                let matches_name = rec.display_name.to_lowercase().contains(&search_query);
+                let matches_id = rec.app_id.to_lowercase().contains(&search_query);
+                let matches_bin = binary_name.to_lowercase().contains(&search_query);
+                if !matches_name && !matches_id && !matches_bin {
+                    continue;
+                }
+            }
+
+            // Filtering 2: Tab Filter ("all" | "streaming" | "blocked")
+            if active_filter == "streaming" && !is_streaming {
+                continue;
+            }
+            if active_filter == "blocked" && !(mic_is_denied || cam_is_denied || loc_is_denied || screen_is_denied || storage_is_denied) {
+                continue;
+            }
 
             let last_accessed = rec
                 .last_used
@@ -246,6 +321,7 @@ impl ManagerDialog {
                 cam_status_text: cam_status_text.into(),
                 loc_status_text: loc_status_text.into(),
                 screen_status_text: screen_status_text.into(),
+                storage_status_text: storage_status_text.into(),
                 mic_is_while_using,
                 mic_is_always,
                 mic_is_ask_everytime,
@@ -262,11 +338,16 @@ impl ManagerDialog {
                 screen_is_always,
                 screen_is_ask_everytime,
                 screen_is_denied,
+                storage_is_while_using,
+                storage_is_always,
+                storage_is_ask_everytime,
+                storage_is_denied,
                 is_streaming,
             });
         }
 
         items.sort_by(|a, b| a.display_name.to_lowercase().cmp(&b.display_name.to_lowercase()));
+        window.set_filtered_apps_count(items.len() as i32);
         let model: ModelRc<AppPermissionItem> = Rc::new(VecModel::from(items)).into();
         window.set_apps_model(model);
     }

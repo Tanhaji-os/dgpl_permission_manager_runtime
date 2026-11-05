@@ -1,4 +1,4 @@
-import { Button, ScrollView } from "std-widgets.slint";
+import { Button, ScrollView, LineEdit } from "std-widgets.slint";
 
 export struct AppPermissionItem {
     app-id: string,
@@ -26,6 +26,11 @@ export struct AppPermissionItem {
     screen-is-always: bool,
     screen-is-ask-everytime: bool,
     screen-is-denied: bool,
+    storage-status-text: string,
+    storage-is-while-using: bool,
+    storage-is-always: bool,
+    storage-is-ask-everytime: bool,
+    storage-is-denied: bool,
     is-streaming: bool,
 }
 
@@ -462,6 +467,12 @@ export component PermissionManagerWindow inherits Window {
     in-out property <bool> storage-enabled: true;
     in-out property <int> protected-vaults-count: 6;
 
+    // Search, Filtering & Quick Actions
+    in-out property <string> search-query: "";
+    in-out property <string> active-filter: "all"; // "all" | "streaming" | "blocked" | "allowed"
+    in-out property <int> filtered-apps-count: 0;
+    in-out property <int> total-apps-count: 0;
+
     // Dynamic Hardware Sensor Capabilities
     in-out property <bool> has-camera: true;
     in-out property <bool> has-mic: true;
@@ -486,6 +497,11 @@ export component PermissionManagerWindow inherits Window {
     callback refresh-requested();
     callback redetect-hardware-requested();
     callback set-clip-timeout-mins(int);
+    callback quick-deny-all(string);
+    callback quick-reset-ask(string);
+    callback revoke-app(string);
+    callback set-search-query(string);
+    callback set-active-filter(string);
     callback close-window();
 
     VerticalLayout {
@@ -1055,6 +1071,98 @@ export component PermissionManagerWindow inherits Window {
                     VerticalLayout {
                         spacing: 12px;
 
+                        // Search & Quick Filter Controls
+                        HorizontalLayout {
+                            spacing: 10px;
+                            height: 34px;
+
+                            // Search bar input
+                            Rectangle {
+                                background: #141829ee;
+                                border-radius: 8px;
+                                border-width: 1px;
+                                border-color: search-input.has-focus ? #00e5ff : #262c40;
+                                horizontal-stretch: 1;
+
+                                HorizontalLayout {
+                                    padding-left: 10px;
+                                    padding-right: 10px;
+                                    spacing: 8px;
+                                    alignment: center;
+
+                                    Text {
+                                        text: "🔍";
+                                        font-size: 12px;
+                                        vertical-alignment: center;
+                                    }
+
+                                    search-input := LineEdit {
+                                        placeholder-text: "Search apps by name, binary, or App ID...";
+                                        text: root.search-query;
+                                        edited(text) => { root.set-search-query(text); }
+                                    }
+
+                                    if root.search-query != "": Rectangle {
+                                        width: 18px;
+                                        height: 18px;
+                                        border-radius: 9px;
+                                        background: clear-touch.has-hover ? #ff525244 : transparent;
+                                        y: (parent.height - self.height) / 2;
+
+                                        clear-touch := TouchArea {
+                                            clicked => {
+                                                search-input.text = "";
+                                                root.set-search-query("");
+                                            }
+                                        }
+
+                                        Text {
+                                            text: "✕";
+                                            font-size: 11px;
+                                            color: #ff8585;
+                                            horizontal-alignment: center;
+                                            vertical-alignment: center;
+                                        }
+                                    }
+                                }
+                            }
+
+                            // Filter Chips
+                            ActionButton {
+                                text: "All (" + root.total-apps-count + ")";
+                                is_active: root.active-filter == "all";
+                                active_color: #00e5ff;
+                                clicked => { root.set-active-filter("all"); }
+                            }
+                            ActionButton {
+                                text: "⚡ Streaming";
+                                is_active: root.active-filter == "streaming";
+                                active_color: #ffab00;
+                                clicked => { root.set-active-filter("streaming"); }
+                            }
+                            ActionButton {
+                                text: "🛑 Denied";
+                                is_active: root.active-filter == "blocked";
+                                active_color: #ff5252;
+                                clicked => { root.set-active-filter("blocked"); }
+                            }
+                        }
+
+                        if root.filtered-apps-count == 0: Rectangle {
+                            height: 60px;
+                            background: #14182988;
+                            border-radius: 8px;
+                            border-width: 1px;
+                            border-color: #262c40;
+                            Text {
+                                text: root.total-apps-count == 0 ? "No registered apps in ledger yet (apps will appear upon first access)" : "No applications matching search criteria";
+                                font-size: 12px;
+                                color: #8c96b5;
+                                horizontal-alignment: center;
+                                vertical-alignment: center;
+                            }
+                        }
+
                         for app in root.apps-model: Rectangle {
                             background: #141829ee;
                             border-radius: 10px;
@@ -1136,6 +1244,25 @@ export component PermissionManagerWindow inherits Window {
                                             font-size: 10px;
                                             color: #6c789c;
                                             vertical-alignment: center;
+                                        }
+
+                                        ActionButton {
+                                            text: "🛑 Deny All";
+                                            btn_color: #381a1a;
+                                            text_color: #ff5252;
+                                            clicked => { root.quick-deny-all(app.app-id); }
+                                        }
+                                        ActionButton {
+                                            text: "🔄 Reset Ask";
+                                            btn_color: #2b2414;
+                                            text_color: #f59e0b;
+                                            clicked => { root.quick-reset-ask(app.app-id); }
+                                        }
+                                        ActionButton {
+                                            text: "🗑️ Revoke";
+                                            btn_color: #1a202c;
+                                            text_color: #8c96b5;
+                                            clicked => { root.revoke-app(app.app-id); }
                                         }
                                     }
                                 }
@@ -1382,6 +1509,67 @@ export component PermissionManagerWindow inherits Window {
                                         is_active: app.screen-is-denied;
                                         active_color: #ff5252;
                                         clicked => { root.set-app-sensor-perm(app.app-id, "screencast", "deny"); }
+                                    }
+                                }
+
+                                // 5. Storage Row
+                                HorizontalLayout {
+                                    spacing: 8px;
+                                    Text {
+                                        text: "📁 Storage:";
+                                        font-size: 11px;
+                                        font-weight: 700;
+                                        color: #8c96b5;
+                                        vertical-alignment: center;
+                                        width: 60px;
+                                    }
+
+                                    // Current Status Badge
+                                    Rectangle {
+                                        height: 24px;
+                                        border-radius: 6px;
+                                        background: app.storage-is-denied ? #381a1a : (app.storage-is-while-using || app.storage-is-always ? #122b1f : (app.storage-is-ask-everytime ? #2b2414 : #1c202e));
+                                        border-width: 1px;
+                                        border-color: app.storage-is-denied ? #ff5252 : (app.storage-is-while-using || app.storage-is-always ? #00e676 : (app.storage-is-ask-everytime ? #f59e0b : #5c6685));
+                                        y: (parent.height - self.height) / 2;
+                                        HorizontalLayout {
+                                            padding-left: 8px; padding-right: 8px;
+                                            alignment: center;
+                                            Text {
+                                                text: "Current: " + app.storage-status-text;
+                                                font-size: 10px;
+                                                font-weight: 700;
+                                                color: app.storage-is-denied ? #ff5252 : (app.storage-is-while-using || app.storage-is-always ? #00e676 : (app.storage-is-ask-everytime ? #f59e0b : #8c96b5));
+                                                vertical-alignment: center;
+                                            }
+                                        }
+                                    }
+
+                                    Rectangle { } // Spacer
+
+                                    ActionButton {
+                                        text: app.storage-is-while-using ? "🟢 While Using (Active)" : "While Using";
+                                        is_active: app.storage-is-while-using;
+                                        active_color: #00e676;
+                                        clicked => { root.set-app-sensor-perm(app.app-id, "storage", "while-using"); }
+                                    }
+                                    ActionButton {
+                                        text: app.storage-is-always ? "⭐ Always (Active)" : "Always";
+                                        is_active: app.storage-is-always;
+                                        active_color: #00e5ff;
+                                        clicked => { root.set-app-sensor-perm(app.app-id, "storage", "always"); }
+                                    }
+                                    ActionButton {
+                                        text: app.storage-is-ask-everytime ? "❓ Ask (Active)" : "Ask";
+                                        is_active: app.storage-is-ask-everytime;
+                                        active_color: #f59e0b;
+                                        clicked => { root.set-app-sensor-perm(app.app-id, "storage", "ask"); }
+                                    }
+                                    ActionButton {
+                                        text: app.storage-is-denied ? "⛔ Denied (Active)" : "Deny";
+                                        is_active: app.storage-is-denied;
+                                        active_color: #ff5252;
+                                        clicked => { root.set-app-sensor-perm(app.app-id, "storage", "deny"); }
                                     }
                                 }
                             }
