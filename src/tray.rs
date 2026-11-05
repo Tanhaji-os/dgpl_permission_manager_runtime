@@ -90,8 +90,12 @@ impl PrivacyTray {
         }
 
         match cmd.spawn() {
-            Ok(child) => {
-                println!("👑 Launched OP Permission Control Center GUI (PID {})", child.id());
+            Ok(mut child) => {
+                let cid = child.id();
+                println!("👑 Launched OP Permission Control Center GUI (PID {})", cid);
+                std::thread::spawn(move || {
+                    let _ = child.wait();
+                });
             }
             Err(e) => {
                 eprintln!("❌ Failed to spawn GUI from tray: {}", e);

@@ -2,6 +2,34 @@
 <!-- Continuous Architectural Improvement Log & Postmortem SSOT -->
 <!-- Authority: DGPL-LAW-TRUTH-001 / Rule 08 / DGPL-LAW-DESK-001 -->
 
+## [2026-11-05] Runtime v1.5: Compositor Fallback, System Whitelisting, Session Lock & Test Suite Isolation
+
+### 1. Problem & Operational Bottlenecks
+1. **Repeated ScreenCast Prompt Loop for `bin:/usr/bin/unknown`**:
+   - KDE Wayland compositor (`kwin_wayland`) has restricted `/proc/<pid>/exe` permissions under Linux capabilities. `AppIdentity::from_pid` fell back to `"unknown"`, causing KWin's virtual thumbnail stream (`Stream/Output/Video`) to be treated as a rogue application requesting ScreenCast, prompting repeatedly whenever ScreenCast was killswitched.
+2. **Test Suite Live Daemon Prompt Contamination (`org.freedesktop.pipewire.record`)**:
+   - Running `cargo test` spawned `pw-record` against the live PipeWire socket, causing the active desktop daemon to intercept it and display permission modals on the user's screen.
+3. **Repeated Prompts on Rejection / Dismissal**:
+   - Clicking "Keep Off" or "Don't allow" did not lock the rejection in memory, causing subsequent scan ticks while the app was closing to redispatch the prompt.
+4. **Zombified Defunct Processes**:
+   - Spawning `dgpl-perm manage` from the system tray left `<defunct>` processes in `ps aux` upon GUI exit.
+
+---
+
+### 2. Solutions & Architecture Delivered
+1. **Proc Comm Fallback & Whitelisting (`types.rs` & `pipewire_broker.rs`)**:
+   - `AppIdentity::from_pid` now falls back to `/proc/<pid>/comm` when `/proc/<pid>/exe` is unreadable, resolving `kwin_wayland` accurately.
+   - Whitelisted `kwin_wayland`, `plasmashell`, `spectacle`, and portals in `SYSTEM_MANAGERS` and Pass 2 stream filtering.
+2. **Test Harness Isolation (`daemon.rs` & `verify_edge_cases.rs`)**:
+   - Tagged test streams with `{"application.name": "DGPL Test Harness", "dgpl.test": true}`.
+   - Filtered out `pw-record`, `pw-cat`, `pw-cli`, `org.freedesktop.pipewire.record`, and test harnesses in `handle_pipewire_stream`.
+3. **Session Rejection Lock (`daemon.rs`)**:
+   - Added `session_dismissed_prompts: Arc<Mutex<HashSet<(u32, SensorType)>>>`. Rejection or dismissal permanently locks the `(PID, Sensor)` tuple in memory for that session.
+4. **Child Process Reaping (`tray.rs`)**:
+   - Background thread invokes `child.wait()` to instantly reap GUI child processes.
+
+---
+
 ## [2026-11-05] Runtime v1.4: Linux Kernel Inotify Direct Device Gating, Asynchronous Prompt Worker & Idle CPU Elimination
 
 ### 1. Problem & Operational Bottlenecks
