@@ -8,7 +8,7 @@ use dgpl_permission_manager_core::{
     ClipboardGuard, DeviceInotifyWatcher, DirectDeviceAccess, DirectDeviceInterceptor, PermissionEngine,
     PipeWireBroker, SensorHardwareController, StorageGuard,
 };
-use crate::prompt_ui::{PromptDialog, UserPromptChoice};
+use crate::prompt_ui::UserPromptChoice;
 
 #[derive(Debug, Clone)]
 enum PromptTask {
@@ -52,6 +52,95 @@ impl PermissionDaemon {
             engine,
             running: Arc::new(AtomicBool::new(true)),
         }
+    }
+
+    /// Spawns a dedicated isolated subprocess for presenting the Slint liquid-glass prompt dialog.
+    /// Runs on the subprocess MAIN thread with clean Wayland/X11 Winit event loop,
+    /// completely decoupled from the daemon thread pool.
+    pub fn prompt_user_subproc(app: &AppIdentity, sensor: SensorType, is_disabled: bool) -> UserPromptChoice {
+        let exe = std::env::current_exe()
+            .unwrap_or_else(|_| std::path::PathBuf::from("/usr/local/bin/dgpl-perm"));
+        let mut cmd = std::process::Command::new(exe);
+        cmd.arg("prompt");
+        cmd.arg("--app");
+        cmd.arg(&app.app_id);
+        cmd.arg("--sensor");
+        cmd.arg(sensor.to_string());
+        if is_disabled {
+            cmd.arg("--disabled");
+        }
+
+        let uid = unsafe { libc::getuid() };
+        let runtime_dir = match std::env::var("XDG_RUNTIME_DIR") {
+            Ok(r) if !r.contains('{') => r,
+            _ => format!("/run/user/{}", uid),
+        };
+        cmd.env("XDG_RUNTIME_DIR", &runtime_dir);
+
+        let mut wayland_found = false;
+        if let Ok(wdisp) = std::env::var("WAYLAND_DISPLAY") {
+            if !wdisp.contains('{') && std::path::Path::new(&runtime_dir).join(&wdisp).exists() {
+                cmd.env("WAYLAND_DISPLAY", &wdisp);
+                wayland_found = true;
+            }
+        }
+        if !wayland_found {
+            for i in 0..5 {
+                let candidate = format!("wayland-{}", i);
+                if std::path::Path::new(&runtime_dir).join(&candidate).exists() {
+                    cmd.env("WAYLAND_DISPLAY", &candidate);
+                    break;
+                }
+            }
+        }
+
+        if let Ok(disp) = std::env::var("DISPLAY") {
+            if !disp.contains('{') {
+                cmd.env("DISPLAY", &disp);
+            } else if std::path::Path::new("/tmp/.X11-unix/X1").exists() {
+                cmd.env("DISPLAY", ":1");
+            } else if std::path::Path::new("/tmp/.X11-unix/X0").exists() {
+                cmd.env("DISPLAY", ":0");
+            }
+        } else if std::path::Path::new("/tmp/.X11-unix/X1").exists() {
+            cmd.env("DISPLAY", ":1");
+        } else if std::path::Path::new("/tmp/.X11-unix/X0").exists() {
+            cmd.env("DISPLAY", ":0");
+        }
+
+        if let Ok(desktop) = std::env::var("XDG_CURRENT_DESKTOP") {
+            if !desktop.contains('{') {
+                cmd.env("XDG_CURRENT_DESKTOP", desktop);
+            } else {
+                cmd.env("XDG_CURRENT_DESKTOP", "KDE");
+            }
+        } else {
+            cmd.env("XDG_CURRENT_DESKTOP", "KDE");
+        }
+
+        let output = match cmd.output() {
+            Ok(o) => o,
+            Err(e) => {
+                eprintln!("❌ Failed to execute prompt subprocess: {}", e);
+                return UserPromptChoice::Dismissed;
+            }
+        };
+
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        for line in stdout.lines() {
+            if let Some(choice_str) = line.strip_prefix("CHOICE:") {
+                return match choice_str.trim() {
+                    "WhileUsingApp" => UserPromptChoice::WhileUsingApp,
+                    "OnlyThisTime" => UserPromptChoice::OnlyThisTime,
+                    "DontAllow" => UserPromptChoice::DontAllow,
+                    "TurnOnAlways" => UserPromptChoice::TurnOnAlways,
+                    "TurnOnOnce" => UserPromptChoice::TurnOnOnce,
+                    "KeepOff" => UserPromptChoice::KeepOff,
+                    _ => UserPromptChoice::Dismissed,
+                };
+            }
+        }
+        UserPromptChoice::Dismissed
     }
 
     pub fn run(&self) {
@@ -121,13 +210,7 @@ impl PermissionDaemon {
 
                     match task {
                         PromptTask::PipeWireAppPermission { app, sensor, node_id } => {
-                            let last_used_text = if let Some(meta) = engine.get_app_last_used(&app.app_id, sensor) {
-                                format!("Last accessed: {}", meta.relative_time_string(chrono::Local::now().timestamp()))
-                            } else {
-                                "Last accessed: Never used".to_string()
-                            };
-
-                            let choice = PromptDialog::show_app_permission_prompt(&app, sensor, &last_used_text);
+                            let choice = Self::prompt_user_subproc(&app, sensor, false);
                             match choice {
                                 UserPromptChoice::WhileUsingApp => {
                                     engine.grant_while_using(app.pid, sensor);
@@ -163,23 +246,23 @@ impl PermissionDaemon {
                                     engine.record_stream_start(node_id, app.pid, sensor, "Only this time");
                                     println!("✅ Granted 'Only this time' permission for {} to App [{}] ({})", sensor, app.app_id, app.display_name);
                                 }
-                                UserPromptChoice::DontAllow | UserPromptChoice::Dismissed | _ => {
+                                UserPromptChoice::DontAllow => {
                                     engine.deny(app.pid, sensor);
                                     let _ = PipeWireBroker::mute_stream_node(node_id, true);
                                     session_dismissed_prompts.lock().unwrap().insert((app.pid, sensor));
-                                    println!("⛔ Denied permission for {} to App [{}] ({})", sensor, app.app_id, app.display_name);
+                                    println!("⛔ Explicitly denied permission for {} to App [{}] ({})", sensor, app.app_id, app.display_name);
+                                }
+                                UserPromptChoice::Dismissed | _ => {
+                                    // Android-parity: Dismissed only ephemerally mutes this stream. Preserves 'AskEveryTime' in ledger.
+                                    let _ = PipeWireBroker::mute_stream_node(node_id, true);
+                                    session_dismissed_prompts.lock().unwrap().insert((app.pid, sensor));
+                                    println!("ℹ️ Prompt dismissed for {} to App [{}] ({}). Stream muted, 'Ask Every Time' preserved.", sensor, app.app_id, app.display_name);
                                 }
                             }
                             pending_prompts.lock().unwrap().remove(&(app.pid, sensor));
                         }
                         PromptTask::PipeWireSensorEnable { app, sensor, node_id } => {
-                            let last_used_text = if let Some(meta) = engine.get_app_last_used(&app.app_id, sensor) {
-                                format!("Last accessed: {}", meta.relative_time_string(chrono::Local::now().timestamp()))
-                            } else {
-                                "Last accessed: Never used".to_string()
-                            };
-
-                            let choice = PromptDialog::show_sensor_disabled_prompt(&app, sensor, &last_used_text);
+                            let choice = Self::prompt_user_subproc(&app, sensor, true);
                             match choice {
                                 UserPromptChoice::TurnOnAlways => {
                                     let _ = engine.set_sensor_hardware(sensor, SensorStatus::Enabled);
@@ -199,22 +282,21 @@ impl PermissionDaemon {
                                     engine.record_stream_start(node_id, app.pid, sensor, "Enabled this time / One-time");
                                     println!("✅ Turned on {} hardware this time for App [{}] ({})", sensor, app.app_id, app.display_name);
                                 }
-                                UserPromptChoice::KeepOff | UserPromptChoice::Dismissed | _ => {
+                                UserPromptChoice::KeepOff => {
                                     let _ = PipeWireBroker::mute_stream_node(node_id, true);
                                     session_dismissed_prompts.lock().unwrap().insert((app.pid, sensor));
                                     println!("🛡️ Kept {} hardware disabled for App [{}] ({})", sensor, app.app_id, app.display_name);
+                                }
+                                UserPromptChoice::Dismissed | _ => {
+                                    let _ = PipeWireBroker::mute_stream_node(node_id, true);
+                                    session_dismissed_prompts.lock().unwrap().insert((app.pid, sensor));
+                                    println!("ℹ️ Prompt dismissed for {} enable by App [{}] ({}). Stream muted.", sensor, app.app_id, app.display_name);
                                 }
                             }
                             pending_prompts.lock().unwrap().remove(&(app.pid, sensor));
                         }
                         PromptTask::DirectDeviceAppPermission { app, sensor, dev, fake_node_id } => {
-                            let last_used_text = if let Some(meta) = engine.get_app_last_used(&app.app_id, sensor) {
-                                format!("Last accessed: {}", meta.relative_time_string(chrono::Local::now().timestamp()))
-                            } else {
-                                "Last accessed: Never used".to_string()
-                            };
-
-                            let choice = PromptDialog::show_app_permission_prompt(&app, sensor, &last_used_text);
+                            let choice = Self::prompt_user_subproc(&app, sensor, false);
                             match choice {
                                 UserPromptChoice::WhileUsingApp => {
                                     engine.grant_while_using(dev.pid, sensor);
@@ -252,23 +334,23 @@ impl PermissionDaemon {
                                     active_direct_devices.lock().unwrap().insert(fake_node_id, (dev.pid, dev.sensor));
                                     println!("✅ Direct device access granted (Only this time) for App [{}] ({})", app.app_id, app.display_name);
                                 }
-                                UserPromptChoice::DontAllow | UserPromptChoice::Dismissed | _ => {
+                                UserPromptChoice::DontAllow => {
                                     engine.deny(dev.pid, sensor);
-                                    DirectDeviceInterceptor::terminate_pid(dev.pid);
+                                    DirectDeviceInterceptor::unfreeze_pid(dev.pid);
                                     session_dismissed_prompts.lock().unwrap().insert((dev.pid, sensor));
-                                    println!("⛔ Direct device access denied for App [{}] ({})", app.app_id, app.display_name);
+                                    println!("⛔ Direct device access explicitly denied for App [{}] ({})", app.app_id, app.display_name);
+                                }
+                                UserPromptChoice::Dismissed | _ => {
+                                    // Android-parity: Unfreeze, do NOT save Denied in ledger, keep 'Ask Every Time'
+                                    DirectDeviceInterceptor::unfreeze_pid(dev.pid);
+                                    session_dismissed_prompts.lock().unwrap().insert((dev.pid, sensor));
+                                    println!("ℹ️ Direct device prompt dismissed for App [{}] ({}). 'Ask Every Time' preserved.", app.app_id, app.display_name);
                                 }
                             }
                             pending_prompts.lock().unwrap().remove(&(dev.pid, sensor));
                         }
                         PromptTask::DirectDeviceSensorEnable { app, sensor, dev, fake_node_id } => {
-                            let last_used_text = if let Some(meta) = engine.get_app_last_used(&app.app_id, sensor) {
-                                format!("Last accessed: {}", meta.relative_time_string(chrono::Local::now().timestamp()))
-                            } else {
-                                "Last accessed: Never used".to_string()
-                            };
-
-                            let choice = PromptDialog::show_sensor_disabled_prompt(&app, sensor, &last_used_text);
+                            let choice = Self::prompt_user_subproc(&app, sensor, true);
                             match choice {
                                 UserPromptChoice::TurnOnAlways => {
                                     let _ = engine.set_sensor_hardware(sensor, SensorStatus::Enabled);
@@ -290,10 +372,15 @@ impl PermissionDaemon {
                                     active_direct_devices.lock().unwrap().insert(fake_node_id, (dev.pid, dev.sensor));
                                     println!("✅ Turned on {} hardware this time for direct device access by App [{}] ({})", sensor, app.app_id, app.display_name);
                                 }
-                                UserPromptChoice::KeepOff | UserPromptChoice::Dismissed | _ => {
-                                    DirectDeviceInterceptor::terminate_pid(dev.pid);
+                                UserPromptChoice::KeepOff => {
+                                    DirectDeviceInterceptor::unfreeze_pid(dev.pid);
                                     session_dismissed_prompts.lock().unwrap().insert((dev.pid, sensor));
                                     println!("🛡️ Kept {} hardware disabled for direct device access by App [{}] ({})", sensor, app.app_id, app.display_name);
+                                }
+                                UserPromptChoice::Dismissed | _ => {
+                                    DirectDeviceInterceptor::unfreeze_pid(dev.pid);
+                                    session_dismissed_prompts.lock().unwrap().insert((dev.pid, sensor));
+                                    println!("ℹ️ Direct device sensor enable dismissed for App [{}] ({}).", app.app_id, app.display_name);
                                 }
                             }
                             pending_prompts.lock().unwrap().remove(&(dev.pid, sensor));
@@ -635,12 +722,16 @@ impl PermissionDaemon {
     ) {
         let key = (dev.pid, dev.sensor);
         if session_dismissed_prompts.lock().unwrap().contains(&key) {
-            DirectDeviceInterceptor::terminate_pid(dev.pid);
             return;
         }
 
         let app = AppIdentity::from_pid(dev.pid);
         let decision = self.engine.evaluate_request(dev.pid, dev.sensor);
+
+        // Protect interactive desktop applications from SIGSTOP freezing & unexpected SIGTERM
+        let is_desktop_app = !app.is_suspicious_location
+            && !app.is_fileless_or_unlinked
+            && (app.app_id.contains('.') || app.exe_path.starts_with("/usr/bin/") || app.exe_path.starts_with("/opt/"));
 
         match decision {
             AccessDecision::Allowed => {
@@ -652,12 +743,15 @@ impl PermissionDaemon {
                 active_direct_devices.lock().unwrap().insert(fake_node_id, (dev.pid, dev.sensor));
             }
             AccessDecision::Denied { ref reason } => {
-                DirectDeviceInterceptor::terminate_pid(dev.pid);
+                if !is_desktop_app {
+                    DirectDeviceInterceptor::terminate_pid(dev.pid);
+                }
                 println!("⛔ Blocked direct access to {} for App ID [{}] ({}): {}", dev.device_path, app.app_id, app.display_name, reason);
             }
             AccessDecision::NeedsSensorEnablePrompt { sensor, ref app } => {
-                // Instant kernel freeze so zero frames/audio leak
-                DirectDeviceInterceptor::freeze_pid(dev.pid);
+                if !is_desktop_app {
+                    DirectDeviceInterceptor::freeze_pid(dev.pid);
+                }
 
                 let key = (dev.pid, sensor);
                 let mut pending = pending_prompts.lock().unwrap();
@@ -669,12 +763,13 @@ impl PermissionDaemon {
                         dev: dev.clone(),
                         fake_node_id,
                     });
-                    println!("⚠️ Sensor {:?} is turned off. Process FROZEN. Dispatched async prompt for App ID [{}] ({}).", sensor, app.app_id, app.display_name);
+                    println!("⚠️ Sensor {:?} is turned off. Dispatched async prompt for App ID [{}] ({}).", sensor, app.app_id, app.display_name);
                 }
             }
             AccessDecision::NeedsAppPermissionPrompt { sensor, ref app } => {
-                // Instant kernel freeze so zero frames/audio leak
-                DirectDeviceInterceptor::freeze_pid(dev.pid);
+                if !is_desktop_app {
+                    DirectDeviceInterceptor::freeze_pid(dev.pid);
+                }
 
                 let key = (dev.pid, sensor);
                 let mut pending = pending_prompts.lock().unwrap();
@@ -686,7 +781,7 @@ impl PermissionDaemon {
                         dev: dev.clone(),
                         fake_node_id,
                     });
-                    println!("🔍 Process FROZEN. Dispatched async {} permission prompt for App ID [{}] ({})", sensor, app.app_id, app.display_name);
+                    println!("🔍 Dispatched async {} permission prompt for App ID [{}] ({})", sensor, app.app_id, app.display_name);
                 }
             }
         }

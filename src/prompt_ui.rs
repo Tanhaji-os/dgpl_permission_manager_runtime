@@ -2,6 +2,7 @@ slint::include_modules!();
 
 use std::sync::{Arc, Mutex};
 use dgpl_permission_manager_core::types::{AppIdentity, SensorType};
+use dgpl_permission_manager_core::PermissionEngine;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum UserPromptChoice {
@@ -14,6 +15,20 @@ pub enum UserPromptChoice {
     Dismissed,
 }
 
+impl UserPromptChoice {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::WhileUsingApp => "WhileUsingApp",
+            Self::OnlyThisTime => "OnlyThisTime",
+            Self::DontAllow => "DontAllow",
+            Self::TurnOnAlways => "TurnOnAlways",
+            Self::TurnOnOnce => "TurnOnOnce",
+            Self::KeepOff => "KeepOff",
+            Self::Dismissed => "Dismissed",
+        }
+    }
+}
+
 pub struct PromptDialog;
 
 impl PromptDialog {
@@ -23,7 +38,20 @@ impl PromptDialog {
         last_used_text: &str,
     ) -> UserPromptChoice {
         let choice = Arc::new(Mutex::new(UserPromptChoice::Dismissed));
-        let window = PermissionPromptWindow::new().unwrap();
+        let window = match PermissionPromptWindow::new() {
+            Ok(w) => w,
+            Err(e) => {
+                eprintln!("⚠️ Slint backend init error ({:?}). Attempting X11 fallback...", e);
+                std::env::remove_var("WAYLAND_DISPLAY");
+                match PermissionPromptWindow::new() {
+                    Ok(w) => w,
+                    Err(e2) => {
+                        eprintln!("❌ Failed to initialize Slint UI backend: {:?}", e2);
+                        return UserPromptChoice::Dismissed;
+                    }
+                }
+            }
+        };
 
         window.set_app_id(app.app_id.clone().into());
         window.set_app_name(app.display_name.clone().into());
@@ -82,6 +110,7 @@ impl PromptDialog {
         window.on_choice_while_using(move || {
             *c1.lock().unwrap() = UserPromptChoice::WhileUsingApp;
             if let Some(w) = w1.upgrade() { let _ = w.hide(); }
+            let _ = slint::quit_event_loop();
         });
 
         let c2 = choice.clone();
@@ -89,6 +118,7 @@ impl PromptDialog {
         window.on_choice_only_this_time(move || {
             *c2.lock().unwrap() = UserPromptChoice::OnlyThisTime;
             if let Some(w) = w2.upgrade() { let _ = w.hide(); }
+            let _ = slint::quit_event_loop();
         });
 
         let c3 = choice.clone();
@@ -96,6 +126,7 @@ impl PromptDialog {
         window.on_choice_dont_allow(move || {
             *c3.lock().unwrap() = UserPromptChoice::DontAllow;
             if let Some(w) = w3.upgrade() { let _ = w.hide(); }
+            let _ = slint::quit_event_loop();
         });
 
         let _ = window.show();
@@ -111,7 +142,20 @@ impl PromptDialog {
         last_used_text: &str,
     ) -> UserPromptChoice {
         let choice = Arc::new(Mutex::new(UserPromptChoice::Dismissed));
-        let window = PermissionPromptWindow::new().unwrap();
+        let window = match PermissionPromptWindow::new() {
+            Ok(w) => w,
+            Err(e) => {
+                eprintln!("⚠️ Slint backend init error ({:?}). Attempting X11 fallback...", e);
+                std::env::remove_var("WAYLAND_DISPLAY");
+                match PermissionPromptWindow::new() {
+                    Ok(w) => w,
+                    Err(e2) => {
+                        eprintln!("❌ Failed to initialize Slint UI backend: {:?}", e2);
+                        return UserPromptChoice::Dismissed;
+                    }
+                }
+            }
+        };
 
         window.set_app_id(app.app_id.clone().into());
         window.set_app_name(app.display_name.clone().into());
@@ -128,6 +172,7 @@ impl PromptDialog {
         window.on_choice_turn_on_always(move || {
             *c1.lock().unwrap() = UserPromptChoice::TurnOnAlways;
             if let Some(w) = w1.upgrade() { let _ = w.hide(); }
+            let _ = slint::quit_event_loop();
         });
 
         let c2 = choice.clone();
@@ -135,6 +180,7 @@ impl PromptDialog {
         window.on_choice_turn_on_once(move || {
             *c2.lock().unwrap() = UserPromptChoice::TurnOnOnce;
             if let Some(w) = w2.upgrade() { let _ = w.hide(); }
+            let _ = slint::quit_event_loop();
         });
 
         let c3 = choice.clone();
@@ -142,6 +188,7 @@ impl PromptDialog {
         window.on_choice_keep_off(move || {
             *c3.lock().unwrap() = UserPromptChoice::KeepOff;
             if let Some(w) = w3.upgrade() { let _ = w.hide(); }
+            let _ = slint::quit_event_loop();
         });
 
         let _ = window.show();
@@ -150,5 +197,59 @@ impl PromptDialog {
         let res = *choice.lock().unwrap();
         res
     }
-}
 
+    /// Invoked when `dgpl-perm prompt` is called as a standalone subprocess.
+    /// Runs on the process MAIN thread, isolated from daemon threads.
+    pub fn run_prompt_cli(args: &[String]) {
+        let mut app_query = "unknown".to_string();
+        let mut sensor_str = "camera".to_string();
+        let mut is_disabled = false;
+
+        let mut i = 0;
+        while i < args.len() {
+            match args[i].as_str() {
+                "--app" | "-a" if i + 1 < args.len() => {
+                    app_query = args[i + 1].clone();
+                    i += 2;
+                }
+                "--sensor" | "-s" if i + 1 < args.len() => {
+                    sensor_str = args[i + 1].clone();
+                    i += 2;
+                }
+                "--disabled" | "-d" => {
+                    is_disabled = true;
+                    i += 1;
+                }
+                arg if !arg.starts_with('-') => {
+                    if app_query == "unknown" {
+                        app_query = arg.to_string();
+                    } else if sensor_str == "camera" {
+                        sensor_str = arg.to_string();
+                    }
+                    i += 1;
+                }
+                _ => {
+                    i += 1;
+                }
+            }
+        }
+
+        let sensor = SensorType::from_str_loose(&sensor_str).unwrap_or(SensorType::Camera);
+        let app = AppIdentity::from_query(&app_query);
+
+        let engine = PermissionEngine::new();
+        let last_used_text = if let Some(meta) = engine.get_app_last_used(&app.app_id, sensor) {
+            format!("Last accessed: {}", meta.relative_time_string(chrono::Local::now().timestamp()))
+        } else {
+            "First time requesting this sensor".to_string()
+        };
+
+        let choice = if is_disabled {
+            Self::show_sensor_disabled_prompt(&app, sensor, &last_used_text)
+        } else {
+            Self::show_app_permission_prompt(&app, sensor, &last_used_text)
+        };
+
+        println!("CHOICE:{}", choice.as_str());
+    }
+}

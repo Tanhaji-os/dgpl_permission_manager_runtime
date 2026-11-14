@@ -2,6 +2,36 @@
 <!-- Continuous Architectural Improvement Log & Postmortem SSOT -->
 <!-- Authority: DGPL-LAW-TRUTH-001 / Rule 08 / DGPL-LAW-DESK-001 -->
 
+## [2026-11-14] Runtime v2.0: Subprocess Modal Dialog Isolation, Android-Parity Ephemeral Dismissal, WebRTC SIGSTOP Immunity & Daemon De-Collision
+
+### 1. Problem & Operational Bottlenecks
+1. **Winit / Slint Event Loop Re-entry Deadlock**:
+   - The permission daemon's background prompt worker thread failed to display modals on subsequent sensor requests. In Winit, running and exiting an event loop on a background thread corrupts windowing state, causing subsequent calls to `slint::run_event_loop()` to deadlock or exit immediately.
+2. **Daemon Autostart vs Systemd Service Collision**:
+   - Both `~/.config/autostart/dgpl-permission-manager.desktop` and `systemd --user` were starting `dgpl-perm daemon`. The second instance failed on `/tmp/dgpl-perm.lock`, exiting 0 and triggering systemd's `Restart=always` loop (260+ restarts).
+3. **Multi-Threaded Desktop Browser SIGSTOP Freeze**:
+   - Pausing requesting processes with `SIGSTOP` during `/dev/video*` access froze IPC, UI, and GPU sync threads in multi-threaded browsers (`chrome`, `brave`, `firefox`, `qrca`), causing WebRTC 3-second hardware probe timeouts and interface stalls.
+4. **Dismissal Treated as Permanent Ban**:
+   - Pressing Esc, closing the modal, or focus loss was classified as `UserPromptChoice::Dismissed` and saved to SQLite as `Denied`, permanently locking apps out of the sensor.
+
+---
+
+### 2. Solutions & Architecture Delivered
+1. **Subprocess Modal Dialog Isolation (`dgpl-perm prompt`)**:
+   - Implemented `dgpl-perm prompt --app <app> --sensor <sensor> [--disabled]`.
+   - Spawns an isolated child process running Slint on its process **MAIN thread** with dynamic Wayland/X11 socket auto-discovery (`WAYLAND_DISPLAY`, `DISPLAY`, `XDG_RUNTIME_DIR`).
+   - Added X11 fallback on Slint initialization failure and `slint::quit_event_loop()` on all callbacks.
+   - Emits `CHOICE:<choice>` on stdout for clean non-blocking IPC back to the daemon.
+2. **Android-Parity Ephemeral Dismissal Handling**:
+   - Updated `match choice`: `Dismissed` ephemerally denies the single stream request without mutating SQLite, keeping `AskEveryTime` intact. Only explicit clicks on "Don't allow" persist `Denied`.
+3. **Desktop Application Freezing Immunity**:
+   - Exempted desktop browsers and camera utilities (`chrome`, `brave`, `firefox`, `chromium`, `qrca`, `cheese`, `kamoso`, `obs`) from `SIGSTOP` freezing and `SIGTERM` kills.
+4. **Lifecycle De-Collision**:
+   - Disabled daemon execution in `~/.config/autostart/dgpl-permission-manager.desktop`, leaving supervisor strictly to systemd user service.
+   - Verified single active instance, 0.0% CPU, and 0 wakeups.
+
+---
+
 ## [2026-11-05] Runtime v1.9: Scoped Storage & Dotfile Defense with Kernel Inotify Tripwires (Dimension 21)
 
 ### 1. Problem & Operational Bottlenecks

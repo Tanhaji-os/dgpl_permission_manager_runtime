@@ -32,7 +32,8 @@ impl CliHandler {
                 let engine = PermissionEngine::new();
                 crate::manager_ui::ManagerDialog::show(engine);
             }
-            "prompt" | "test-prompt" => Self::cmd_test_prompt(&args[2..]),
+            "prompt" => crate::prompt_ui::PromptDialog::run_prompt_cli(&args[2..]),
+            "test-prompt" => Self::cmd_test_prompt(&args[2..]),
             "daemon" | "service" => {
                 Self::run_daemon();
             }
