@@ -336,15 +336,16 @@ impl PermissionDaemon {
                                 }
                                 UserPromptChoice::DontAllow => {
                                     engine.deny(dev.pid, sensor);
-                                    DirectDeviceInterceptor::unfreeze_pid(dev.pid);
+                                    DirectDeviceInterceptor::terminate_pid(dev.pid);
                                     session_dismissed_prompts.lock().unwrap().insert((dev.pid, sensor));
-                                    println!("⛔ Direct device access explicitly denied for App [{}] ({})", app.app_id, app.display_name);
+                                    println!("⛔ Direct device access explicitly denied for App [{}] ({}). Process terminated.", app.app_id, app.display_name);
                                 }
                                 UserPromptChoice::Dismissed | _ => {
-                                    // Android-parity: Unfreeze, do NOT save Denied in ledger, keep 'Ask Every Time'
-                                    DirectDeviceInterceptor::unfreeze_pid(dev.pid);
+                                    // Android-parity: Terminate capturing process to close character device fd and prevent frame leakage,
+                                    // but preserve 'AskEveryTime' in SQLite ledger so next launch will prompt again.
+                                    DirectDeviceInterceptor::terminate_pid(dev.pid);
                                     session_dismissed_prompts.lock().unwrap().insert((dev.pid, sensor));
-                                    println!("ℹ️ Direct device prompt dismissed for App [{}] ({}). 'Ask Every Time' preserved.", app.app_id, app.display_name);
+                                    println!("ℹ️ Direct device prompt dismissed for App [{}] ({}). Process terminated to prevent leakage; 'Ask Every Time' preserved.", app.app_id, app.display_name);
                                 }
                             }
                             pending_prompts.lock().unwrap().remove(&(dev.pid, sensor));
@@ -373,14 +374,14 @@ impl PermissionDaemon {
                                     println!("✅ Turned on {} hardware this time for direct device access by App [{}] ({})", sensor, app.app_id, app.display_name);
                                 }
                                 UserPromptChoice::KeepOff => {
-                                    DirectDeviceInterceptor::unfreeze_pid(dev.pid);
+                                    DirectDeviceInterceptor::terminate_pid(dev.pid);
                                     session_dismissed_prompts.lock().unwrap().insert((dev.pid, sensor));
                                     println!("🛡️ Kept {} hardware disabled for direct device access by App [{}] ({})", sensor, app.app_id, app.display_name);
                                 }
                                 UserPromptChoice::Dismissed | _ => {
-                                    DirectDeviceInterceptor::unfreeze_pid(dev.pid);
+                                    DirectDeviceInterceptor::terminate_pid(dev.pid);
                                     session_dismissed_prompts.lock().unwrap().insert((dev.pid, sensor));
-                                    println!("ℹ️ Direct device sensor enable dismissed for App [{}] ({}).", app.app_id, app.display_name);
+                                    println!("ℹ️ Direct device sensor enable dismissed for App [{}] ({}). Process terminated to prevent leakage.", app.app_id, app.display_name);
                                 }
                             }
                             pending_prompts.lock().unwrap().remove(&(dev.pid, sensor));
@@ -728,11 +729,6 @@ impl PermissionDaemon {
         let app = AppIdentity::from_pid(dev.pid);
         let decision = self.engine.evaluate_request(dev.pid, dev.sensor);
 
-        // Protect interactive desktop applications from SIGSTOP freezing & unexpected SIGTERM
-        let is_desktop_app = !app.is_suspicious_location
-            && !app.is_fileless_or_unlinked
-            && (app.app_id.contains('.') || app.exe_path.starts_with("/usr/bin/") || app.exe_path.starts_with("/opt/"));
-
         match decision {
             AccessDecision::Allowed => {
                 self.engine.record_stream_start(fake_node_id, dev.pid, dev.sensor, "While using app / Always (Direct Device)");
@@ -743,15 +739,12 @@ impl PermissionDaemon {
                 active_direct_devices.lock().unwrap().insert(fake_node_id, (dev.pid, dev.sensor));
             }
             AccessDecision::Denied { ref reason } => {
-                if !is_desktop_app {
-                    DirectDeviceInterceptor::terminate_pid(dev.pid);
-                }
+                DirectDeviceInterceptor::terminate_pid(dev.pid);
                 println!("⛔ Blocked direct access to {} for App ID [{}] ({}): {}", dev.device_path, app.app_id, app.display_name, reason);
             }
             AccessDecision::NeedsSensorEnablePrompt { sensor, ref app } => {
-                if !is_desktop_app {
-                    DirectDeviceInterceptor::freeze_pid(dev.pid);
-                }
+                // Instant kernel freeze: prevents the process from reading frames/audio before permission
+                DirectDeviceInterceptor::freeze_pid(dev.pid);
 
                 let key = (dev.pid, sensor);
                 let mut pending = pending_prompts.lock().unwrap();
@@ -767,9 +760,8 @@ impl PermissionDaemon {
                 }
             }
             AccessDecision::NeedsAppPermissionPrompt { sensor, ref app } => {
-                if !is_desktop_app {
-                    DirectDeviceInterceptor::freeze_pid(dev.pid);
-                }
+                // Instant kernel freeze: prevents the process from reading frames/audio before permission
+                DirectDeviceInterceptor::freeze_pid(dev.pid);
 
                 let key = (dev.pid, sensor);
                 let mut pending = pending_prompts.lock().unwrap();

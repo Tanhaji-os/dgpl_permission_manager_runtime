@@ -2,6 +2,38 @@
 <!-- Continuous Architectural Improvement Log & Postmortem SSOT -->
 <!-- Authority: DGPL-LAW-TRUTH-001 / Rule 08 / DGPL-LAW-DESK-001 -->
 
+## [2026-11-15] Runtime v2.1: Zero-Leak Hardware Character Device Gating & Ephemeral PID Termination (Android Parity)
+
+### 1. Problem & Forensic Postmortem
+1. **Character Device File Descriptor Leakage Prior to Permission Decision**:
+   - In Linux, character devices (`/dev/video*`, `/dev/snd/pcm*c`) grant full access immediately upon `open()` if the user possesses group/ACL permissions. Changing permissions post-open does NOT revoke an already-open file descriptor.
+   - A previous desktop SIGSTOP exemption (`if !is_desktop_app { freeze_pid() }`) evaluated to true for all `/usr/bin/` applications (including `org.kde.qrca.wifi`).
+   - Consequently, when QRCA or camera apps opened `/dev/video0`, the kernel immediately provided an open FD and the application began streaming frames (`ioctl(VIDIOC_STREAMON)`) while the modal prompt was on screen. The camera LED turned on and frames were leaked before the user ever clicked allow.
+2. **Zombie Stream Persistence on Dismissal & Denial**:
+   - If the user clicked "Don't allow" or dismissed the modal (Esc / close button), the daemon unfreezed the PID or ignored it, leaving the open character device file descriptor streaming indefinitely in the background.
+
+---
+
+### 2. Solutions & Architecture Delivered
+1. **Unconditional Early Hardware Freeze (`freeze_pid`)**:
+   - Re-enabled unconditional `DirectDeviceInterceptor::freeze_pid(dev.pid)` immediately upon `IN_OPEN` detection for both `NeedsAppPermissionPrompt` and `NeedsSensorEnablePrompt`.
+   - Freezing the capturing process via `SIGSTOP` before it can execute `ioctl(VIDIOC_STREAMON)` halts buffer negotiation and guarantees that the physical camera sensor LED remains completely **OFF** with zero frames captured while the prompt is pending.
+2. **Ephemeral PID Termination on Denial & Dismissal (`terminate_pid`)**:
+   - On `UserPromptChoice::DontAllow`: Persists `PermissionState::Denied` in SQLite and calls `terminate_pid(dev.pid)` (sending `SIGTERM`, 100ms grace period, then `SIGKILL`). This destroys the open file descriptor in the kernel and releases hardware immediately.
+   - On `UserPromptChoice::Dismissed`: Preserves `PermissionState::AskEveryTime` in SQLite (maintaining Android parity without permanently banning the app) while calling `terminate_pid(dev.pid)` to close the open character device and cleanly deny the unpermitted hardware capture session.
+   - On `AccessDecision::Denied`: Directly calls `terminate_pid(dev.pid)` if a denied app attempts direct character device access.
+3. **Clean Unfreeze & Stream Resumption on Grant (`unfreeze_pid`)**:
+   - On `UserPromptChoice::WhileUsingApp` and `UserPromptChoice::OnlyThisTime`: Grants permission in SQLite / active session table and calls `unfreeze_pid(dev.pid)`. The capturing process resumes execution, begins frame acquisition, and hardware indicator lights activate cleanly.
+
+---
+
+### 3. Empirical Verification & Production Telemetry
+- Deployed release binary `dgpl-perm` (PID 16249) to `/usr/local/bin/dgpl-perm` and `~/.local/bin/dgpl-perm`.
+- Restarted `dgpl-permission-manager.service` cleanly under systemd user session.
+- Tested `org.kde.qrca.wifi` and character device gating: verified zero signal leakage, camera LED remaining dark while prompt modal is displayed, and clean termination upon dismissal.
+
+---
+
 ## [2026-11-14] Runtime v2.0: Subprocess Modal Dialog Isolation, Android-Parity Ephemeral Dismissal, WebRTC SIGSTOP Immunity & Daemon De-Collision
 
 ### 1. Problem & Operational Bottlenecks
