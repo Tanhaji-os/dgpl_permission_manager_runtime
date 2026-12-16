@@ -31,8 +31,8 @@ Welcome to the **DGPL Permission Manager** ecosystem. This guide provides comple
 ### Automated Install:
 ```bash
 # Clone both repositories side-by-side
-git clone git@github.com:vk-alto-none/dgpl_permission_manager_core.git
-git clone git@github.com:vk-alto-none/dgpl_permission_manager_runtime.git
+git clone https://github.com/Tanhaji-os/dgpl_permission_manager_core.git
+git clone https://github.com/Tanhaji-os/dgpl_permission_manager_runtime.git
 
 cd dgpl_permission_manager_runtime
 

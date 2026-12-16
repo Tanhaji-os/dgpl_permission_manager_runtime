@@ -215,7 +215,7 @@ if [ "$DRY_RUN" = false ]; then
     cat <<EOF > "$SYSTEMD_USER_DIR/$SERVICE_NAME"
 [Unit]
 Description=DGPL Permission Manager Runtime & Privacy Daemon
-Documentation=https://github.com/vk-alto-none/dgpl_permission_manager_runtime
+Documentation=https://github.com/Tanhaji-os/dgpl_permission_manager_runtime
 After=graphical-session.target pipewire.service
 Wants=pipewire.service
 PartOf=graphical-session.target
